@@ -7,10 +7,16 @@ import {
   Pencil,
   ExternalLink,
 } from 'lucide-react';
-import { AGENCY_INFO } from '../constants/agency';
+import { AGENCY_INFO, DEFAULT_URDU_INSTRUCTIONS } from '../constants/agency';
 import { t } from '../i18n/translations';
 import { exportVoucherPagesToPdf, triggerPrintVoucher } from '../lib/pdfExport';
-import { buildVerifyUrl, formatDisplayDate, statusLabel } from '../lib/utils';
+import {
+  buildVerifyUrl,
+  formatDisplayDate,
+  formatHotelRouteSummary,
+  getHotelStayLabel,
+  statusLabel,
+} from '../lib/utils';
 import { AppLanguage, BookingFormState, PilgrimEntry } from '../types/booking';
 
 interface VoucherA4PreviewProps {
@@ -22,38 +28,88 @@ interface VoucherA4PreviewProps {
   onNotify: (type: 'success' | 'error', message: string) => void;
 }
 
-const FIRST_PAGE_PILGRIM_CAPACITY = 14;
-const CONT_PAGE_PILGRIM_CAPACITY = 34;
-
-function chunkPilgrims(
-  pilgrims: PilgrimEntry[]
-): Array<{ rows: Array<{ pilgrim: PilgrimEntry; sr: number }>; isFirstPage: boolean }> {
-  if (pilgrims.length === 0) {
-    return [{ rows: [], isFirstPage: true }];
-  }
-  const pages: Array<{ rows: Array<{ pilgrim: PilgrimEntry; sr: number }>; isFirstPage: boolean }> = [];
-  const indexed = pilgrims.map((pilgrim, idx) => ({ pilgrim, sr: idx + 1 }));
-
-  pages.push({
-    rows: indexed.slice(0, FIRST_PAGE_PILGRIM_CAPACITY),
-    isFirstPage: true,
-  });
-
-  let cursor = FIRST_PAGE_PILGRIM_CAPACITY;
-  while (cursor < indexed.length) {
-    pages.push({
-      rows: indexed.slice(cursor, cursor + CONT_PAGE_PILGRIM_CAPACITY),
-      isFirstPage: false,
-    });
-    cursor += CONT_PAGE_PILGRIM_CAPACITY;
-  }
-  return pages;
+interface VoucherPageDescriptor {
+  isFirstPage: boolean;
+  showClosingSections: boolean;
+  pilgrimRows: Array<{ pilgrim: PilgrimEntry; sr: number }>;
+  showPilgrimHeader: boolean;
 }
 
 /**
- * Isolated classic emerald-green bordered A4 Umrah voucher sheet renderer.
- * Uses explicit hex RGB styles so both direct PDF export and browser Print-to-PDF
- * render cleanly with zero oklch issues, repeating headers, and intact rows.
+ * Smart page planner:
+ * - Small bookings (<= 3 pilgrims, e.g. family voucher): everything INCLUDING the
+ *   9-point Urdu ضروری ہدایات fits comfortably on 1 balanced A4 page.
+ * - Medium/large bookings (4–50+ pilgrims): Page 1 cleanly presents service summary,
+ *   flights, Makkah->Madinah->Makkah hotels, transport, and up to 11 pilgrims;
+ *   continuation pages repeat the pilgrim headers (26 rows per page) and place
+ *   Remarks, Agency Contacts, and ضروری ہدایات cleanly at the bottom of the last page.
+ */
+function buildPages(pilgrims: PilgrimEntry[], hotelCount: number): VoucherPageDescriptor[] {
+  const indexed = pilgrims.map((pilgrim, idx) => ({ pilgrim, sr: idx + 1 }));
+  const extraHotelRows = Math.max(0, hotelCount - 3);
+  const singlePageLimit = Math.max(0, 3 - extraHotelRows);
+
+  if (indexed.length <= singlePageLimit) {
+    return [
+      {
+        isFirstPage: true,
+        showClosingSections: true,
+        pilgrimRows: indexed,
+        showPilgrimHeader: true,
+      },
+    ];
+  }
+
+  const firstPageCap = Math.max(6, 12 - extraHotelRows);
+  const contPageCap = 28;
+  const lastPageWithClosingCap = 14;
+
+  const pages: VoucherPageDescriptor[] = [];
+  pages.push({
+    isFirstPage: true,
+    showClosingSections: false,
+    pilgrimRows: indexed.slice(0, firstPageCap),
+    showPilgrimHeader: true,
+  });
+
+  let cursor = firstPageCap;
+  while (cursor < indexed.length) {
+    const remaining = indexed.length - cursor;
+    if (remaining <= lastPageWithClosingCap) {
+      pages.push({
+        isFirstPage: false,
+        showClosingSections: true,
+        pilgrimRows: indexed.slice(cursor),
+        showPilgrimHeader: true,
+      });
+      return pages;
+    }
+    pages.push({
+      isFirstPage: false,
+      showClosingSections: false,
+      pilgrimRows: indexed.slice(cursor, cursor + contPageCap),
+      showPilgrimHeader: true,
+    });
+    cursor += contPageCap;
+  }
+
+  // Remaining closing sections on a fresh clean page if Page 1 ended exactly on capacity
+  pages.push({
+    isFirstPage: false,
+    showClosingSections: true,
+    pilgrimRows: [],
+    showPilgrimHeader: false,
+  });
+  return pages;
+}
+
+const FONT_MONO = '"IBM Plex Mono", "Courier New", monospace';
+const FONT_URDU = '"Noto Nastaliq Urdu", "Noto Sans Arabic", serif';
+
+/**
+ * Isolated classic emerald-green A4 Umrah voucher sheet renderer.
+ * Every cell uses balanced padding and separate borders for razor-sharp html2canvas PDF export
+ * and native browser print parity, plus the 9-point Urdu ضروری ہدایات on every final page.
  */
 export function VoucherA4Sheets({
   booking,
@@ -65,157 +121,247 @@ export function VoucherA4Sheets({
   qrDataUrl: string;
 }) {
   const isRtl = voucherLang === 'ur';
-  const pages = useMemo(() => chunkPilgrims(booking.pilgrims), [booking.pilgrims]);
+  const pages = useMemo(
+    () => buildPages(booking.pilgrims, booking.accommodations.length),
+    [booking.pilgrims, booking.accommodations.length]
+  );
   const totalPages = pages.length;
 
   const agencyDisplayName = isRtl ? AGENCY_INFO.nameUr : AGENCY_INFO.name;
   const mdDisplayName = isRtl ? AGENCY_INFO.managingDirectorUr : AGENCY_INFO.managingDirector;
   const officeDisplay = isRtl ? AGENCY_INFO.officeUr : AGENCY_INFO.office;
+  const hotelRoute = formatHotelRouteSummary(booking.accommodations);
+  const totalHotelNights = booking.accommodations.reduce((sum, a) => sum + (Number(a.nights) || 0), 0);
+
+  const urduText = (booking.urduInstructions ?? DEFAULT_URDU_INSTRUCTIONS).trim();
+  const urduLines = urduText
+    ? urduText
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+    : [];
 
   const renderHeader = (pageNumber: number) => (
     <div
       style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: '10px',
-        paddingBottom: '6pt',
-        marginBottom: '6pt',
-        borderBottom: '2pt solid #065f46',
+        display: 'table',
+        width: '100%',
+        paddingBottom: '6px',
+        marginBottom: '7px',
+        borderBottom: '2.5px solid #065f46',
+        boxSizing: 'border-box',
       }}
     >
       {/* Left: Logo + Agency Name */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: '1 1 auto' }}>
-        <img
-          src={AGENCY_INFO.logoUrl}
-          alt={AGENCY_INFO.name}
-          crossOrigin="anonymous"
-          referrerPolicy="no-referrer"
-          style={{ height: '48pt', width: 'auto', objectFit: 'contain', display: 'block' }}
-        />
-        <div>
-          <div
-            style={{
-              fontSize: isRtl ? '13pt' : '12.5pt',
-              fontWeight: 800,
-              color: '#064e3b',
-              lineHeight: 1.15,
-            }}
-          >
-            {agencyDisplayName}
+      <div style={{ display: 'table-cell', verticalAlign: 'middle', width: '53%', paddingRight: isRtl ? '0' : '10px', paddingLeft: isRtl ? '10px' : '0' }}>
+        <div style={{ display: 'table', width: '100%' }}>
+          <div style={{ display: 'table-cell', verticalAlign: 'middle', width: '84px' }}>
+            <img
+              src={AGENCY_INFO.logoUrl}
+              alt={AGENCY_INFO.name}
+              crossOrigin="anonymous"
+              referrerPolicy="no-referrer"
+              style={{ height: '50px', width: 'auto', objectFit: 'contain', display: 'block' }}
+            />
           </div>
-          <div style={{ fontSize: '8pt', fontWeight: 700, color: '#0d9488', marginTop: '1pt' }}>
-            {t(voucherLang, 'pdfVoucherTitle')}
-          </div>
-          <div style={{ fontSize: '6.8pt', color: '#334155', marginTop: '1.5pt' }}>
-            {t(voucherLang, 'mdLabel')}: {mdDisplayName} ·{' '}
-            <span dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace' }}>
-              {AGENCY_INFO.contact}
-            </span>
+          <div style={{ display: 'table-cell', verticalAlign: 'middle', paddingLeft: isRtl ? '0' : '10px', paddingRight: isRtl ? '10px' : '0' }}>
+            <div
+              style={{
+                fontSize: isRtl ? '16px' : '15.5px',
+                fontWeight: 800,
+                color: '#064e3b',
+                lineHeight: 1.25,
+                letterSpacing: isRtl ? '0' : '-0.01em',
+              }}
+            >
+              {agencyDisplayName}
+            </div>
+            <div
+              style={{
+                fontSize: '9.5px',
+                fontWeight: 700,
+                color: '#0d9488',
+                marginTop: '2px',
+                letterSpacing: isRtl ? '0' : '0.06em',
+              }}
+            >
+              {t(voucherLang, 'pdfVoucherTitle')}
+            </div>
+            <div style={{ fontSize: '8.4px', color: '#334155', marginTop: '3px', lineHeight: 1.35 }}>
+              {t(voucherLang, 'mdLabel')}: {mdDisplayName} ·{' '}
+              <span dir="ltr" style={{ fontFamily: FONT_MONO, fontWeight: 600 }}>
+                {AGENCY_INFO.contact}
+              </span>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Center: Voucher Metadata */}
-      <div
-        style={{
-          border: '0.75pt solid #065f46',
-          backgroundColor: '#f0fdf4',
-          padding: '4pt 8pt',
-          minWidth: '126pt',
-          fontSize: '7.2pt',
-          lineHeight: 1.35,
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8pt' }}>
-          <span style={{ color: '#064e3b', fontWeight: 700 }}>{t(voucherLang, 'voucherNumber')}:</span>
-          <span
-            dir="ltr"
-            style={{ fontFamily: 'IBM Plex Mono, monospace', fontWeight: 700, color: '#000000' }}
-          >
-            {booking.voucherNumber}
-          </span>
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8pt' }}>
-          <span style={{ color: '#064e3b', fontWeight: 700 }}>{t(voucherLang, 'creationDate')}:</span>
-          <span dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace', color: '#000000' }}>
-            {formatDisplayDate(booking.creationDate)}
-          </span>
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8pt' }}>
-          <span style={{ color: '#064e3b', fontWeight: 700 }}>{t(voucherLang, 'bookingStatus')}:</span>
-          <span style={{ fontWeight: 700, color: '#047857' }}>
-            {statusLabel(booking.status, voucherLang)}
-          </span>
-        </div>
-        {pageNumber > 1 && (
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8pt', marginTop: '1pt' }}>
-            <span style={{ color: '#064e3b', fontWeight: 700 }}>{t(voucherLang, 'groupCode')}:</span>
-            <span dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace' }}>
-              {booking.groupCode || '—'}
-            </span>
-          </div>
-        )}
+      {/* Center: Voucher Metadata Card */}
+      <div style={{ display: 'table-cell', verticalAlign: 'middle', width: '34%', paddingRight: isRtl ? '0' : '10px', paddingLeft: isRtl ? '10px' : '0' }}>
+        <table style={{ borderTop: '1px solid #065f46', borderLeft: '1px solid #065f46', backgroundColor: '#f0fdf4' }}>
+          <tbody>
+            <tr>
+              <td
+                style={{
+                  borderRight: 'none',
+                  borderBottom: '1px solid #bbf7d0',
+                  padding: '3px 7px 5px 7px',
+                  fontSize: '8.4px',
+                  fontWeight: 700,
+                  color: '#064e3b',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {t(voucherLang, 'voucherNumber')}
+              </td>
+              <td
+                dir="ltr"
+                style={{
+                  borderRight: '1px solid #065f46',
+                  borderBottom: '1px solid #bbf7d0',
+                  padding: '3px 7px 5px 7px',
+                  fontSize: '8.8px',
+                  fontFamily: FONT_MONO,
+                  fontWeight: 700,
+                  color: '#0f172a',
+                  textAlign: 'right',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {booking.voucherNumber}
+              </td>
+            </tr>
+            <tr>
+              <td
+                style={{
+                  borderRight: 'none',
+                  borderBottom: '1px solid #bbf7d0',
+                  padding: '3px 7px 5px 7px',
+                  fontSize: '8.4px',
+                  fontWeight: 700,
+                  color: '#064e3b',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {t(voucherLang, 'creationDate')}
+              </td>
+              <td
+                dir="ltr"
+                style={{
+                  borderRight: '1px solid #065f46',
+                  borderBottom: '1px solid #bbf7d0',
+                  padding: '3px 7px 5px 7px',
+                  fontSize: '8.4px',
+                  fontFamily: FONT_MONO,
+                  color: '#0f172a',
+                  textAlign: 'right',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {formatDisplayDate(booking.creationDate)}
+              </td>
+            </tr>
+            <tr>
+              <td
+                style={{
+                  borderRight: 'none',
+                  borderBottom: '1px solid #065f46',
+                  padding: '3px 7px 5px 7px',
+                  fontSize: '8.4px',
+                  fontWeight: 700,
+                  color: '#064e3b',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {pageNumber > 1 ? t(voucherLang, 'groupCode') : t(voucherLang, 'bookingStatus')}
+              </td>
+              <td
+                style={{
+                  borderRight: '1px solid #065f46',
+                  borderBottom: '1px solid #065f46',
+                  padding: '3px 7px 5px 7px',
+                  fontSize: '8.6px',
+                  fontWeight: 700,
+                  color: '#047857',
+                  textAlign: 'right',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {pageNumber > 1 ? booking.groupCode || '—' : statusLabel(booking.status, voucherLang)}
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
 
       {/* Upper-Right: Unique QR Code */}
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          border: '0.75pt solid #1a1a1a',
-          padding: '3pt',
-          backgroundColor: '#ffffff',
-          flexShrink: 0,
-        }}
-      >
-        {qrDataUrl ? (
-          <img
-            src={qrDataUrl}
-            alt="Booking Verification QR"
-            style={{ width: '50pt', height: '50pt', display: 'block' }}
-          />
-        ) : (
-          <div style={{ width: '50pt', height: '50pt', backgroundColor: '#f1f5f9' }} />
-        )}
+      <div style={{ display: 'table-cell', verticalAlign: 'middle', width: '13%', textAlign: 'center' }}>
         <div
           style={{
-            fontSize: '5.8pt',
-            fontWeight: 700,
-            color: '#065f46',
-            marginTop: '1.5pt',
-            textAlign: 'center',
+            display: 'inline-block',
+            border: '1px solid #065f46',
+            padding: '3px 3px 4px 3px',
+            backgroundColor: '#ffffff',
           }}
         >
-          {t(voucherLang, 'pdfQrCaption')}
+          {qrDataUrl ? (
+            <img
+              src={qrDataUrl}
+              alt="Booking Verification QR"
+              style={{ width: '58px', height: '58px', display: 'block' }}
+            />
+          ) : (
+            <div style={{ width: '58px', height: '58px', backgroundColor: '#f1f5f9' }} />
+          )}
+          <div
+            style={{
+              fontSize: '7px',
+              fontWeight: 700,
+              color: '#065f46',
+              marginTop: '2px',
+              lineHeight: 1.2,
+              textAlign: 'center',
+            }}
+          >
+            {t(voucherLang, 'pdfQrCaption')}
+          </div>
         </div>
       </div>
     </div>
   );
 
+  const renderSectionBar = (left: string, right?: string) => (
+    <div className="voucher-section-title">
+      <div className="voucher-section-title-left">{left}</div>
+      {right ? <div className="voucher-section-title-right">{right}</div> : null}
+    </div>
+  );
+
   const renderFooter = (pageNumber: number) => (
-    <div style={{ marginTop: '6pt', paddingTop: '4pt', borderTop: '1pt solid #065f46' }}>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          fontSize: '6.8pt',
-          color: '#1e293b',
-          gap: '8pt',
-        }}
-      >
-        <div>
+    <div style={{ marginTop: '6px', paddingTop: '5px', borderTop: '1.5px solid #065f46' }}>
+      <div style={{ display: 'table', width: '100%', fontSize: '8px', color: '#1e293b' }}>
+        <div style={{ display: 'table-cell', verticalAlign: 'middle' }}>
           <strong style={{ color: '#064e3b' }}>{agencyDisplayName}</strong> · {officeDisplay}
         </div>
-        <div dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace', fontWeight: 700, whiteSpace: 'nowrap' }}>
+        <div
+          dir="ltr"
+          style={{
+            display: 'table-cell',
+            verticalAlign: 'middle',
+            textAlign: isRtl ? 'left' : 'right',
+            fontFamily: FONT_MONO,
+            fontWeight: 700,
+            color: '#064e3b',
+            whiteSpace: 'nowrap',
+          }}
+        >
           {t(voucherLang, 'pdfPageOf')
             .replace('{page}', String(pageNumber))
             .replace('{total}', String(totalPages))}
         </div>
       </div>
-      <div style={{ fontSize: '6.2pt', color: '#475569', marginTop: '1.5pt', textAlign: 'center' }}>
+      <div style={{ fontSize: '7.3px', color: '#475569', marginTop: '2px', textAlign: 'center' }}>
         {t(voucherLang, 'pdfFooterNote')}
       </div>
     </div>
@@ -225,102 +371,52 @@ export function VoucherA4Sheets({
     <table>
       <thead>
         <tr>
-          <th style={{ width: '20pt', textAlign: 'center' }}>{t(voucherLang, 'pilgrimSr')}</th>
+          <th style={{ width: '26px', textAlign: 'center' }}>{t(voucherLang, 'pilgrimSr')}</th>
           <th style={{ textAlign: isRtl ? 'right' : 'left' }}>{t(voucherLang, 'pilgrimName')}</th>
-          <th style={{ width: '64pt', textAlign: 'center' }}>{t(voucherLang, 'passportNumber')}</th>
-          <th style={{ width: '54pt', textAlign: 'center' }}>{t(voucherLang, 'dateOfBirth')}</th>
-          <th style={{ width: '40pt', textAlign: 'center' }}>{t(voucherLang, 'ageGroup')}</th>
-          <th style={{ width: '32pt', textAlign: 'center' }}>CNB</th>
-          <th style={{ width: '64pt', textAlign: 'center' }}>{t(voucherLang, 'visaNumber')}</th>
-          <th style={{ width: '54pt', textAlign: 'center' }}>{t(voucherLang, 'visaIssueDate')}</th>
-          <th style={{ width: '56pt', textAlign: 'center' }}>{t(voucherLang, 'groupCode')}</th>
-          <th style={{ width: '54pt', textAlign: 'center' }}>{t(voucherLang, 'mofaDate')}</th>
+          <th style={{ width: '74px', textAlign: 'center' }}>{t(voucherLang, 'passportNumber')}</th>
+          <th style={{ width: '66px', textAlign: 'center' }}>{t(voucherLang, 'dateOfBirth')}</th>
+          <th style={{ width: '44px', textAlign: 'center' }}>{t(voucherLang, 'ageGroup')}</th>
+          <th style={{ width: '34px', textAlign: 'center' }}>CNB</th>
+          <th style={{ width: '76px', textAlign: 'center' }}>{t(voucherLang, 'visaNumber')}</th>
+          <th style={{ width: '66px', textAlign: 'center' }}>{t(voucherLang, 'visaIssueDate')}</th>
+          <th style={{ width: '68px', textAlign: 'center' }}>{t(voucherLang, 'groupCode')}</th>
+          <th style={{ width: '64px', textAlign: 'center' }}>{t(voucherLang, 'mofaDate')}</th>
         </tr>
       </thead>
       <tbody>
         {rows.length === 0 ? (
           <tr>
-            <td colSpan={10} style={{ textAlign: 'center', color: '#475569', padding: '8pt' }}>
+            <td colSpan={10} style={{ textAlign: 'center', color: '#64748b', padding: '10px' }}>
               —
             </td>
           </tr>
         ) : (
           rows.map(({ pilgrim, sr }, i) => (
             <tr key={pilgrim.id} style={{ backgroundColor: i % 2 === 1 ? '#f8fafc' : '#ffffff' }}>
-              <td
-                style={{
-                  textAlign: 'center',
-                  fontFamily: 'IBM Plex Mono, monospace',
-                  fontSize: '7pt',
-                }}
-              >
-                {sr}
-              </td>
-              <td style={{ fontWeight: 600, fontSize: '7.1pt', textAlign: isRtl ? 'right' : 'left' }}>
+              <td style={{ textAlign: 'center', fontFamily: FONT_MONO, fontSize: '8.2px' }}>{sr}</td>
+              <td style={{ fontWeight: 600, fontSize: '8.5px', textAlign: isRtl ? 'right' : 'left' }}>
                 {pilgrim.pilgrimName}
               </td>
-              <td
-                dir="ltr"
-                style={{
-                  textAlign: 'center',
-                  fontFamily: 'IBM Plex Mono, monospace',
-                  fontSize: '6.9pt',
-                }}
-              >
+              <td dir="ltr" style={{ textAlign: 'center', fontFamily: FONT_MONO, fontSize: '8.1px' }}>
                 {pilgrim.passportNumber || '—'}
               </td>
-              <td
-                dir="ltr"
-                style={{
-                  textAlign: 'center',
-                  fontFamily: 'IBM Plex Mono, monospace',
-                  fontSize: '6.7pt',
-                }}
-              >
+              <td dir="ltr" style={{ textAlign: 'center', fontFamily: FONT_MONO, fontSize: '8px' }}>
                 {pilgrim.dateOfBirth || '—'}
               </td>
-              <td style={{ textAlign: 'center', fontSize: '6.9pt' }}>{pilgrim.ageGroup}</td>
-              <td style={{ textAlign: 'center', fontSize: '6.9pt' }}>
+              <td style={{ textAlign: 'center', fontSize: '8.1px' }}>{pilgrim.ageGroup}</td>
+              <td style={{ textAlign: 'center', fontSize: '8.1px' }}>
                 {pilgrim.childWithoutBed ? (isRtl ? 'ہاں' : 'Yes') : '—'}
               </td>
-              <td
-                dir="ltr"
-                style={{
-                  textAlign: 'center',
-                  fontFamily: 'IBM Plex Mono, monospace',
-                  fontSize: '6.8pt',
-                }}
-              >
+              <td dir="ltr" style={{ textAlign: 'center', fontFamily: FONT_MONO, fontSize: '8px' }}>
                 {pilgrim.visaNumber || '—'}
               </td>
-              <td
-                dir="ltr"
-                style={{
-                  textAlign: 'center',
-                  fontFamily: 'IBM Plex Mono, monospace',
-                  fontSize: '6.7pt',
-                }}
-              >
+              <td dir="ltr" style={{ textAlign: 'center', fontFamily: FONT_MONO, fontSize: '8px' }}>
                 {pilgrim.visaIssueDate || '—'}
               </td>
-              <td
-                dir="ltr"
-                style={{
-                  textAlign: 'center',
-                  fontFamily: 'IBM Plex Mono, monospace',
-                  fontSize: '6.6pt',
-                }}
-              >
+              <td dir="ltr" style={{ textAlign: 'center', fontFamily: FONT_MONO, fontSize: '7.9px' }}>
                 {pilgrim.groupCode || booking.groupCode || '—'}
               </td>
-              <td
-                dir="ltr"
-                style={{
-                  textAlign: 'center',
-                  fontFamily: 'IBM Plex Mono, monospace',
-                  fontSize: '6.7pt',
-                }}
-              >
+              <td dir="ltr" style={{ textAlign: 'center', fontFamily: FONT_MONO, fontSize: '8px' }}>
                 {pilgrim.mofaDate || '—'}
               </td>
             </tr>
@@ -334,7 +430,6 @@ export function VoucherA4Sheets({
     <div>
       {pages.map((page, pageIdx) => {
         const pageNumber = pageIdx + 1;
-        const isLastPage = pageIdx === pages.length - 1;
 
         return (
           <article
@@ -342,7 +437,7 @@ export function VoucherA4Sheets({
             dir={isRtl ? 'rtl' : 'ltr'}
             className="voucher-a4-page"
             style={{
-              margin: '0 auto 18px auto',
+              margin: '0 auto 20px auto',
               boxShadow: '0 4px 20px rgba(15, 23, 42, 0.12)',
               border: '1px solid #cbd5e1',
             }}
@@ -352,69 +447,69 @@ export function VoucherA4Sheets({
 
               {page.isFirstPage && (
                 <>
-                  {/* 4. General Information About Service */}
-                  <div style={{ marginBottom: '5pt' }}>
-                    <div className="voucher-section-title">
-                      <span>{t(voucherLang, 'pdfGeneralInfo')}</span>
-                      <span dir="ltr" style={{ fontSize: '6.8pt', fontWeight: 500 }}>
-                        {booking.bookingReference ? `Ref: ${booking.bookingReference}` : ''}
-                      </span>
-                    </div>
+                  {/* 1. General Information About Service */}
+                  <div style={{ marginBottom: '5px' }}>
+                    {renderSectionBar(
+                      t(voucherLang, 'pdfGeneralInfo'),
+                      booking.bookingReference ? `Ref: ${booking.bookingReference}` : undefined
+                    )}
                     <table>
                       <tbody>
                         <tr>
-                          <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700, width: '16%' }}>
+                          <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700, color: '#064e3b', width: '17%' }}>
                             {t(voucherLang, 'groupHeadName')}
                           </td>
-                          <td style={{ width: '34%', fontWeight: 700 }}>{booking.groupHeadName || '—'}</td>
-                          <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700, width: '16%' }}>
+                          <td style={{ width: '33%', fontWeight: 700, color: '#0f172a' }}>
+                            {booking.groupHeadName || '—'}
+                          </td>
+                          <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700, color: '#064e3b', width: '19%' }}>
                             {t(voucherLang, 'groupHeadPhone')}
                           </td>
-                          <td dir="ltr" style={{ width: '34%', fontFamily: 'IBM Plex Mono, monospace' }}>
+                          <td dir="ltr" style={{ width: '31%', fontFamily: FONT_MONO, fontWeight: 600 }}>
                             {booking.groupHeadPhone || '—'}
                           </td>
                         </tr>
                         <tr>
-                          <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700 }}>
+                          <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700, color: '#064e3b' }}>
                             {t(voucherLang, 'groupCode')}
                           </td>
-                          <td dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace' }}>
+                          <td dir="ltr" style={{ fontFamily: FONT_MONO }}>
                             {booking.groupCode || '—'}
                           </td>
-                          <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700 }}>
+                          <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700, color: '#064e3b' }}>
                             {t(voucherLang, 'ziyarat')}
                           </td>
                           <td>{booking.ziyarat || '—'}</td>
                         </tr>
                         <tr>
-                          <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700 }}>
+                          <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700, color: '#064e3b' }}>
                             {t(voucherLang, 'arrivalDate')}
                           </td>
-                          <td dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace' }}>
+                          <td dir="ltr" style={{ fontFamily: FONT_MONO }}>
                             {formatDisplayDate(booking.arrivalDate)}
                           </td>
-                          <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700 }}>
+                          <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700, color: '#064e3b' }}>
                             {t(voucherLang, 'departureDate')}
                           </td>
-                          <td dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace' }}>
+                          <td dir="ltr" style={{ fontFamily: FONT_MONO }}>
                             {formatDisplayDate(booking.departureDate)}
                           </td>
                         </tr>
                         <tr>
-                          <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700 }}>
+                          <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700, color: '#064e3b' }}>
                             {t(voucherLang, 'totalNights')}
                           </td>
-                          <td dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace', fontWeight: 700 }}>
+                          <td dir="ltr" style={{ fontFamily: FONT_MONO, fontWeight: 700 }}>
                             {booking.totalNights}
                           </td>
-                          <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700 }}>
+                          <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700, color: '#064e3b' }}>
                             {t(voucherLang, 'totalCount')}
                           </td>
-                          <td style={{ fontWeight: 700 }}>
-                            <span dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace' }}>
+                          <td>
+                            <strong dir="ltr" style={{ fontFamily: FONT_MONO }}>
                               {booking.totalPilgrims}
-                            </span>{' '}
-                            <span style={{ fontWeight: 400, color: '#334155', fontSize: '6.9pt' }}>
+                            </strong>{' '}
+                            <span style={{ color: '#475569', fontSize: '8.3px' }}>
                               ({t(voucherLang, 'adults')}: {booking.adults} · {t(voucherLang, 'children')}:{' '}
                               {booking.children} · {t(voucherLang, 'infants')}: {booking.infants})
                             </span>
@@ -424,11 +519,9 @@ export function VoucherA4Sheets({
                     </table>
                   </div>
 
-                  {/* 5. Departure Flight */}
-                  <div style={{ marginBottom: '5pt' }}>
-                    <div className="voucher-section-title">
-                      <span>{t(voucherLang, 'pdfDepartureFlight')}</span>
-                    </div>
+                  {/* 2. Departure Flight */}
+                  <div style={{ marginBottom: '5px' }}>
+                    {renderSectionBar(t(voucherLang, 'pdfDepartureFlight'))}
                     <table>
                       <thead>
                         <tr>
@@ -448,22 +541,22 @@ export function VoucherA4Sheets({
                           <td dir="ltr" style={{ fontWeight: 700 }}>
                             {booking.departureFlight.sector || '—'}
                           </td>
-                          <td dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace', fontWeight: 700 }}>
+                          <td dir="ltr" style={{ fontFamily: FONT_MONO, fontWeight: 700 }}>
                             {booking.departureFlight.flightNumber || '—'}
                           </td>
-                          <td dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace' }}>
+                          <td dir="ltr" style={{ fontFamily: FONT_MONO }}>
                             {formatDisplayDate(booking.departureFlight.departureDate)}
                           </td>
-                          <td dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace' }}>
+                          <td dir="ltr" style={{ fontFamily: FONT_MONO }}>
                             {booking.departureFlight.departureTime || '—'}
                           </td>
-                          <td dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace' }}>
+                          <td dir="ltr" style={{ fontFamily: FONT_MONO }}>
                             {formatDisplayDate(booking.departureFlight.arrivalDate)}
                           </td>
-                          <td dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace' }}>
+                          <td dir="ltr" style={{ fontFamily: FONT_MONO }}>
                             {booking.departureFlight.arrivalTime || '—'}
                           </td>
-                          <td dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace', fontWeight: 700 }}>
+                          <td dir="ltr" style={{ fontFamily: FONT_MONO, fontWeight: 700, color: '#064e3b' }}>
                             {booking.departureFlight.pnr || '—'}
                           </td>
                         </tr>
@@ -471,11 +564,9 @@ export function VoucherA4Sheets({
                     </table>
                   </div>
 
-                  {/* 6. Return Flight */}
-                  <div style={{ marginBottom: '5pt' }}>
-                    <div className="voucher-section-title">
-                      <span>{t(voucherLang, 'pdfReturnFlight')}</span>
-                    </div>
+                  {/* 3. Return Flight */}
+                  <div style={{ marginBottom: '5px' }}>
+                    {renderSectionBar(t(voucherLang, 'pdfReturnFlight'))}
                     <table>
                       <thead>
                         <tr>
@@ -495,22 +586,22 @@ export function VoucherA4Sheets({
                           <td dir="ltr" style={{ fontWeight: 700 }}>
                             {booking.returnFlight.sector || '—'}
                           </td>
-                          <td dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace', fontWeight: 700 }}>
+                          <td dir="ltr" style={{ fontFamily: FONT_MONO, fontWeight: 700 }}>
                             {booking.returnFlight.flightNumber || '—'}
                           </td>
-                          <td dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace' }}>
+                          <td dir="ltr" style={{ fontFamily: FONT_MONO }}>
                             {formatDisplayDate(booking.returnFlight.departureDate)}
                           </td>
-                          <td dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace' }}>
+                          <td dir="ltr" style={{ fontFamily: FONT_MONO }}>
                             {booking.returnFlight.departureTime || '—'}
                           </td>
-                          <td dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace' }}>
+                          <td dir="ltr" style={{ fontFamily: FONT_MONO }}>
                             {formatDisplayDate(booking.returnFlight.arrivalDate)}
                           </td>
-                          <td dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace' }}>
+                          <td dir="ltr" style={{ fontFamily: FONT_MONO }}>
                             {booking.returnFlight.arrivalTime || '—'}
                           </td>
-                          <td dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace', fontWeight: 700 }}>
+                          <td dir="ltr" style={{ fontFamily: FONT_MONO, fontWeight: 700, color: '#064e3b' }}>
                             {booking.returnFlight.pnr || '—'}
                           </td>
                         </tr>
@@ -518,52 +609,52 @@ export function VoucherA4Sheets({
                     </table>
                   </div>
 
-                  {/* 7. Accommodation Details */}
-                  <div style={{ marginBottom: '5pt' }}>
-                    <div className="voucher-section-title">
-                      <span>{t(voucherLang, 'pdfAccommodation')}</span>
-                    </div>
+                  {/* 4. Accommodation Details (Makkah -> Madinah -> Makkah split stay) */}
+                  <div style={{ marginBottom: '5px' }}>
+                    {renderSectionBar(
+                      t(voucherLang, 'pdfAccommodation'),
+                      hotelRoute ? `${hotelRoute} · ${totalHotelNights} ${t(voucherLang, 'nights')}` : undefined
+                    )}
                     <table>
                       <thead>
                         <tr>
-                          <th>{t(voucherLang, 'pkg')}</th>
-                          <th>{t(voucherLang, 'city')}</th>
-                          <th>{t(voucherLang, 'hotelName')}</th>
-                          <th>{t(voucherLang, 'checkIn')}</th>
-                          <th>{t(voucherLang, 'checkOut')}</th>
-                          <th>{t(voucherLang, 'nights')}</th>
-                          <th>{t(voucherLang, 'roomType')}</th>
+                          <th style={{ width: '28px', textAlign: 'center' }}>#</th>
+                          <th style={{ width: '92px' }}>{t(voucherLang, 'pkg')}</th>
+                          <th style={{ width: '96px' }}>{t(voucherLang, 'city')}</th>
+                          <th style={{ textAlign: isRtl ? 'right' : 'left' }}>{t(voucherLang, 'hotelName')}</th>
+                          <th style={{ width: '74px' }}>{t(voucherLang, 'checkIn')}</th>
+                          <th style={{ width: '74px' }}>{t(voucherLang, 'checkOut')}</th>
+                          <th style={{ width: '40px' }}>{t(voucherLang, 'nights')}</th>
+                          <th style={{ width: '72px' }}>{t(voucherLang, 'roomType')}</th>
                         </tr>
                       </thead>
                       <tbody>
                         {booking.accommodations.length === 0 ? (
                           <tr>
-                            <td colSpan={7} style={{ textAlign: 'center', color: '#475569' }}>
+                            <td colSpan={8} style={{ textAlign: 'center', color: '#64748b', padding: '8px' }}>
                               —
                             </td>
                           </tr>
                         ) : (
                           booking.accommodations.map((acc, i) => (
                             <tr key={acc.id} style={{ backgroundColor: i % 2 === 1 ? '#f8fafc' : '#ffffff' }}>
+                              <td style={{ textAlign: 'center', fontFamily: FONT_MONO, fontWeight: 700, color: '#065f46' }}>
+                                {i + 1}
+                              </td>
                               <td style={{ textAlign: 'center' }}>{acc.packageName || '—'}</td>
                               <td style={{ textAlign: 'center', fontWeight: 700, color: '#065f46' }}>
-                                {acc.city}
+                                {getHotelStayLabel(booking.accommodations, i, voucherLang)}
                               </td>
-                              <td style={{ fontWeight: 600 }}>{acc.hotelName || '—'}</td>
-                              <td dir="ltr" style={{ textAlign: 'center', fontFamily: 'IBM Plex Mono, monospace' }}>
+                              <td style={{ fontWeight: 600, textAlign: isRtl ? 'right' : 'left' }}>
+                                {acc.hotelName || '—'}
+                              </td>
+                              <td dir="ltr" style={{ textAlign: 'center', fontFamily: FONT_MONO }}>
                                 {formatDisplayDate(acc.checkInDate)}
                               </td>
-                              <td dir="ltr" style={{ textAlign: 'center', fontFamily: 'IBM Plex Mono, monospace' }}>
+                              <td dir="ltr" style={{ textAlign: 'center', fontFamily: FONT_MONO }}>
                                 {formatDisplayDate(acc.checkOutDate)}
                               </td>
-                              <td
-                                dir="ltr"
-                                style={{
-                                  textAlign: 'center',
-                                  fontFamily: 'IBM Plex Mono, monospace',
-                                  fontWeight: 700,
-                                }}
-                              >
+                              <td dir="ltr" style={{ textAlign: 'center', fontFamily: FONT_MONO, fontWeight: 700 }}>
                                 {acc.nights}
                               </td>
                               <td style={{ textAlign: 'center' }}>{acc.roomType || '—'}</td>
@@ -574,11 +665,9 @@ export function VoucherA4Sheets({
                     </table>
                   </div>
 
-                  {/* 8. Transportation Details */}
-                  <div style={{ marginBottom: '5pt' }}>
-                    <div className="voucher-section-title">
-                      <span>{t(voucherLang, 'pdfTransportation')}</span>
-                    </div>
+                  {/* 5. Transportation Details */}
+                  <div style={{ marginBottom: '5px' }}>
+                    {renderSectionBar(t(voucherLang, 'pdfTransportation'))}
                     <table>
                       <thead>
                         <tr>
@@ -588,10 +677,13 @@ export function VoucherA4Sheets({
                         </tr>
                       </thead>
                       <tbody>
-                        {booking.transportation.length === 0 ? (
+                        {booking.transportation.length === 0 ||
+                        booking.transportation.every(
+                          (trn) => !trn.transporter.trim() && !trn.route.trim() && !trn.transportType.trim()
+                        ) ? (
                           <tr>
-                            <td colSpan={3} style={{ textAlign: 'center', color: '#475569' }}>
-                              —
+                            <td colSpan={3} style={{ textAlign: 'center', color: '#64748b', padding: '7px 8px 9px 8px' }}>
+                              {t(voucherLang, 'noTransportRecorded')}
                             </td>
                           </tr>
                         ) : (
@@ -609,69 +701,64 @@ export function VoucherA4Sheets({
                 </>
               )}
 
-              {/* 9. Mutamers / Pilgrims Details (repeats header on every page) */}
-              <div style={{ marginBottom: '5pt' }}>
-                <div className="voucher-section-title">
-                  <span>
-                    {page.isFirstPage
+              {/* 6. Mutamers / Pilgrims Details (repeats header on continuation pages) */}
+              {page.showPilgrimHeader && (
+                <div style={{ marginBottom: '5px' }}>
+                  {renderSectionBar(
+                    page.isFirstPage
                       ? t(voucherLang, 'pdfPilgrims')
-                      : t(voucherLang, 'pdfPilgrimsCont')}
-                  </span>
-                  <span style={{ fontSize: '6.8pt', fontWeight: 500 }}>
-                    {t(voucherLang, 'totalCount')}: {booking.pilgrims.length}
-                  </span>
+                      : t(voucherLang, 'pdfPilgrimsCont'),
+                    `${t(voucherLang, 'totalCount')}: ${booking.pilgrims.length}`
+                  )}
+                  {renderPilgrimTable(page.pilgrimRows)}
                 </div>
-                {renderPilgrimTable(page.rows)}
-              </div>
+              )}
 
-              {/* 10 & 11. Remarks + Agency Contacts on final page */}
-              {isLastPage && (
+              {/* Closing Sections on the final page: Remarks + Agency Contacts + Urdu ضروری ہدایات */}
+              {page.showClosingSections && (
                 <>
-                  <div style={{ marginBottom: '5pt' }}>
-                    <div className="voucher-section-title">
-                      <span>{t(voucherLang, 'pdfRemarks')}</span>
-                    </div>
+                  <div style={{ marginBottom: '5px' }}>
+                    {renderSectionBar(t(voucherLang, 'pdfRemarks'))}
                     <div
                       style={{
-                        border: '0.75pt solid #1a1a1a',
-                        padding: '5pt 7pt',
-                        minHeight: '30pt',
-                        fontSize: '7.4pt',
+                        border: '1px solid #1e293b',
+                        padding: '4px 8px 6px 8px',
+                        minHeight: '24px',
+                        fontSize: '8.4px',
                         whiteSpace: 'pre-wrap',
                         lineHeight: 1.4,
                         backgroundColor: '#ffffff',
+                        color: '#0f172a',
                       }}
                     >
                       {booking.remarks || '—'}
                     </div>
                   </div>
 
-                  <div>
-                    <div className="voucher-section-title">
-                      <span>{t(voucherLang, 'pdfAgencyContacts')}</span>
-                    </div>
+                  <div style={{ marginBottom: '6px' }}>
+                    {renderSectionBar(t(voucherLang, 'pdfAgencyContacts'))}
                     <table>
                       <tbody>
                         <tr>
-                          <td style={{ width: '18%', backgroundColor: '#f0fdf4', fontWeight: 700 }}>
+                          <td style={{ width: '17%', backgroundColor: '#f0fdf4', fontWeight: 700, color: '#064e3b' }}>
                             {t(voucherLang, 'verifyAgency')}
                           </td>
-                          <td style={{ width: '32%', fontWeight: 700, color: '#064e3b' }}>
+                          <td style={{ width: '33%', fontWeight: 700, color: '#064e3b' }}>
                             {agencyDisplayName}
                           </td>
-                          <td style={{ width: '18%', backgroundColor: '#f0fdf4', fontWeight: 700 }}>
+                          <td style={{ width: '17%', backgroundColor: '#f0fdf4', fontWeight: 700, color: '#064e3b' }}>
                             {t(voucherLang, 'mdLabel')}
                           </td>
-                          <td style={{ width: '32%', fontWeight: 600 }}>{mdDisplayName}</td>
+                          <td style={{ width: '33%', fontWeight: 600 }}>{mdDisplayName}</td>
                         </tr>
                         <tr>
-                          <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700 }}>
+                          <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700, color: '#064e3b' }}>
                             {t(voucherLang, 'contactLabel')}
                           </td>
-                          <td dir="ltr" style={{ fontFamily: 'IBM Plex Mono, monospace', fontWeight: 700 }}>
+                          <td dir="ltr" style={{ fontFamily: FONT_MONO, fontWeight: 700 }}>
                             {AGENCY_INFO.contact}
                           </td>
-                          <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700 }}>
+                          <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700, color: '#064e3b' }}>
                             {t(voucherLang, 'officeLabel')}
                           </td>
                           <td>{officeDisplay}</td>
@@ -679,6 +766,53 @@ export function VoucherA4Sheets({
                       </tbody>
                     </table>
                   </div>
+
+                  {/* 9. ضروری ہدایات — Always displayed in RTL Urdu at the bottom of ALL PDF vouchers */}
+                  {urduLines.length > 0 && (
+                    <div dir="rtl" style={{ marginBottom: '2px' }}>
+                      <div
+                        style={{
+                          backgroundColor: '#065f46',
+                          color: '#ffffff',
+                          border: '1px solid #064e3b',
+                          borderBottom: 'none',
+                          padding: '2px 10px 5px 10px',
+                          textAlign: 'right',
+                          fontFamily: FONT_URDU,
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          lineHeight: 1.65,
+                        }}
+                      >
+                        ضروری ہدایات
+                      </div>
+                      <div
+                        style={{
+                          border: '1px solid #1e293b',
+                          backgroundColor: '#f8fafc',
+                          padding: '4px 10px 8px 10px',
+                          textAlign: 'right',
+                          fontFamily: FONT_URDU,
+                          fontSize: '8.7px',
+                          lineHeight: 1.9,
+                          color: '#0f172a',
+                        }}
+                      >
+                        {urduLines.map((line, idx) => (
+                          <div
+                            key={idx}
+                            dir="rtl"
+                            style={{
+                              marginBottom: idx < urduLines.length - 1 ? '1px' : '0',
+                              textAlign: 'right',
+                            }}
+                          >
+                            {line}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
             </div>

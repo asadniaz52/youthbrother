@@ -71,7 +71,8 @@ service cloud.firestore {
           'voucherNumber', 'creationDate', 'groupCode', 'bookingReference',
           'verificationId', 'adults', 'children', 'infants', 'totalPilgrims',
           'arrivalDate', 'departureDate', 'totalNights', 'ziyarat',
-          'groupHeadName', 'groupHeadPhone', 'remarks', 'status', 'language',
+          'groupHeadName', 'groupHeadPhone', 'remarks', 'urduInstructions',
+          'status', 'language',
           'pilgrimCount', 'accommodationCount', 'transportCount',
           'ownerUid', 'createdAt', 'updatedAt'
         ]) &&
@@ -93,6 +94,7 @@ service cloud.firestore {
         isStrLen(data.groupHeadName, 1, 160) &&
         isStrLen(data.groupHeadPhone, 0, 60) &&
         isStrLen(data.remarks, 0, 3000) &&
+        (!('urduInstructions' in data) || isStrLen(data.urduInstructions, 0, 4000)) &&
         (data.status == 'Confirmed' || data.status == 'Pending' || data.status == 'Cancelled') &&
         (data.language == 'en' || data.language == 'ur') &&
         isNumRange(data.pilgrimCount, 0, 500) &&
@@ -277,7 +279,8 @@ service cloud.firestore {
           'voucherNumber', 'creationDate', 'groupCode', 'bookingReference',
           'verificationId', 'adults', 'children', 'infants', 'totalPilgrims',
           'arrivalDate', 'departureDate', 'totalNights', 'ziyarat',
-          'groupHeadName', 'groupHeadPhone', 'remarks', 'status', 'language',
+          'groupHeadName', 'groupHeadPhone', 'remarks', 'urduInstructions',
+          'status', 'language',
           'pilgrimCount', 'accommodationCount', 'transportCount', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(bookingId);

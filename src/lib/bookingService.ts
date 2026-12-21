@@ -9,7 +9,7 @@ import {
   serverTimestamp,
   writeBatch,
 } from 'firebase/firestore';
-import { AGENCY_INFO, FIELD_LIMITS } from '../constants/agency';
+import { AGENCY_INFO, DEFAULT_URDU_INSTRUCTIONS, FIELD_LIMITS } from '../constants/agency';
 import {
   AccommodationEntry,
   BookingFormState,
@@ -196,6 +196,10 @@ export async function fetchBookingDetail(bookingId: string): Promise<BookingForm
       groupHeadName: b.groupHeadName,
       groupHeadPhone: b.groupHeadPhone,
       remarks: b.remarks,
+      urduInstructions:
+        typeof b.urduInstructions === 'string' && b.urduInstructions.trim().length > 0
+          ? b.urduInstructions
+          : DEFAULT_URDU_INSTRUCTIONS,
       status: b.status,
       language: b.language,
       departureFlight: dep,
@@ -291,6 +295,10 @@ export async function saveBooking(form: BookingFormState, ownerUid: string): Pro
       groupHeadName: clampString(form.groupHeadName, FIELD_LIMITS.groupHeadName),
       groupHeadPhone: clampString(form.groupHeadPhone, FIELD_LIMITS.groupHeadPhone),
       remarks: clampString(form.remarks, FIELD_LIMITS.remarks),
+      urduInstructions: clampString(
+        form.urduInstructions !== undefined ? form.urduInstructions : DEFAULT_URDU_INSTRUCTIONS,
+        FIELD_LIMITS.urduInstructions
+      ),
       status: form.status,
       language: form.language,
       pilgrimCount: form.pilgrims.length,
@@ -496,6 +504,7 @@ export async function ensureSampleBookingSeeded(ownerUid: string): Promise<void>
       groupHeadPhone: '+92 333 9841205',
       remarks:
         'Please report at Islamabad International Airport 4 hours before scheduled departure. Zamzam 5L bottles included upon return subject to airline allowance. For Makkah/Madinah coordination contact Managing Director Nadeem Khan on +966 51 014 0334.',
+      urduInstructions: DEFAULT_URDU_INSTRUCTIONS,
       status: 'Confirmed',
       language: 'en',
       departureFlight: {

@@ -15,9 +15,9 @@ function waitForImages(root: HTMLElement): Promise<void> {
 }
 
 /**
- * Generates a print-ready multi-page A4 PDF from explicit `.voucher-a4-page` nodes.
- * Preserves crisp Urdu RTL shaping, classic black table borders, repeating headers,
- * embedded Youth Brothers logo, and high-resolution QR code.
+ * Generates a razor-sharp multi-page A4 PDF from explicit `.voucher-a4-page` nodes.
+ * Uses 2.5× lossless PNG capture and strips Tailwind v4 oklch() tokens on the clone
+ * so borders, thin Urdu diacritics, and embedded QR codes stay crisp with zero clipping.
  */
 export async function exportVoucherPagesToPdf(
   container: HTMLElement,
@@ -33,6 +33,9 @@ export async function exportVoucherPagesToPdf(
   }
   await waitForImages(container);
 
+  // Brief settle tick ensures Urdu Nastaliq webfont glyphs finish layout before capture
+  await new Promise((resolve) => window.setTimeout(resolve, 120));
+
   const pdf = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -43,13 +46,15 @@ export async function exportVoucherPagesToPdf(
   for (let i = 0; i < pages.length; i += 1) {
     const pageEl = pages[i];
     const canvas = await html2canvas(pageEl, {
-      scale: 2.2,
+      scale: 2.5,
       useCORS: true,
       allowTaint: false,
       backgroundColor: '#ffffff',
       logging: false,
+      width: 794,
+      height: 1123,
+      windowWidth: 900,
       onclone: (clonedDoc) => {
-        // Remove Tailwind v4 oklch CSS variables from cloned root so html2canvas never throws parsing errors
         const styleTags = Array.from(clonedDoc.querySelectorAll('style'));
         styleTags.forEach((tag) => {
           if (tag.textContent && tag.textContent.includes('oklch(')) {
@@ -58,14 +63,20 @@ export async function exportVoucherPagesToPdf(
         });
         clonedDoc.documentElement.style.background = '#ffffff';
         clonedDoc.body.style.background = '#ffffff';
+        const clonedPages = Array.from(clonedDoc.querySelectorAll<HTMLElement>('.voucher-a4-page'));
+        clonedPages.forEach((p) => {
+          p.style.boxShadow = 'none';
+          p.style.border = 'none';
+          p.style.margin = '0';
+        });
       },
     });
 
-    const imgData = canvas.toDataURL('image/jpeg', 0.94);
+    const imgData = canvas.toDataURL('image/png');
     if (i > 0) {
       pdf.addPage('a4', 'portrait');
     }
-    pdf.addImage(imgData, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
+    pdf.addImage(imgData, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
   }
 
   const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_') || 'Umrah_Voucher.pdf';

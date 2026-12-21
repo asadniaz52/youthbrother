@@ -52,6 +52,7 @@
         "groupHeadName": { "type": "string", "maxLength": 160 },
         "groupHeadPhone": { "type": "string", "maxLength": 60 },
         "remarks": { "type": "string", "maxLength": 3000 },
+        "urduInstructions": { "type": "string", "maxLength": 4000 },
         "status": { "type": "string", "enum": ["Confirmed", "Pending", "Cancelled"] },
         "language": { "type": "string", "enum": ["en", "ur"] },
         "pilgrimCount": { "type": "number" },

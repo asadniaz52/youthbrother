@@ -1,5 +1,5 @@
-import { AppLanguage, BookingFormState, BookingStatus, PilgrimEntry } from '../types/booking';
-import { FIELD_LIMITS } from '../constants/agency';
+import { AppLanguage, BookingFormState, BookingStatus, HotelCity, PilgrimEntry } from '../types/booking';
+import { DEFAULT_URDU_INSTRUCTIONS, FIELD_LIMITS } from '../constants/agency';
 
 export function todayIsoDate(): string {
   const now = new Date();
@@ -88,6 +88,7 @@ export function createEmptyBookingForm(language: AppLanguage = 'en', nextVoucher
     groupHeadName: '',
     groupHeadPhone: '',
     remarks: '',
+    urduInstructions: DEFAULT_URDU_INSTRUCTIONS,
     status: 'Confirmed',
     language,
     departureFlight: {
@@ -131,6 +132,17 @@ export function createEmptyBookingForm(language: AppLanguage = 'en', nextVoucher
         order: 1,
         packageName: 'Economy Umrah',
         city: 'Madinah',
+        hotelName: '',
+        checkInDate: '',
+        checkOutDate: '',
+        nights: 0,
+        roomType: 'Quad',
+      },
+      {
+        id: generateSafeId('acc'),
+        order: 2,
+        packageName: 'Economy Umrah',
+        city: 'Makkah',
         hotelName: '',
         checkInDate: '',
         checkOutDate: '',
@@ -205,6 +217,12 @@ export function validateBookingForm(form: BookingFormState, lang: AppLanguage): 
       message: lang === 'ur' ? 'ریمارکس 3000 حروف سے کم ہونے چاہئیں' : 'Remarks must be under 3000 characters.',
     });
   }
+  if ((form.urduInstructions || '').length > FIELD_LIMITS.urduInstructions) {
+    issues.push({
+      field: 'urduInstructions',
+      message: lang === 'ur' ? 'ضروری ہدایات 4000 حروف سے کم ہونی چاہئیں' : 'Urdu instructions must be under 4000 characters.',
+    });
+  }
   if (form.pilgrims.length > 500) {
     issues.push({
       field: 'pilgrims',
@@ -245,4 +263,28 @@ export function statusLabel(status: BookingStatus, lang: AppLanguage): string {
     return 'منسوخ';
   }
   return status;
+}
+
+export function formatHotelRouteSummary(accommodations: Array<{ city: HotelCity }>): string {
+  if (accommodations.length === 0) return '';
+  return accommodations.map((a) => a.city).join(' → ');
+}
+
+export function getHotelStayLabel(
+  accommodations: Array<{ city: HotelCity }>,
+  index: number,
+  lang: AppLanguage
+): string {
+  const city = accommodations[index]?.city;
+  if (!city) return '';
+  const totalForCity = accommodations.filter((a) => a.city === city).length;
+  if (totalForCity <= 1) {
+    return lang === 'ur' ? (city === 'Makkah' ? 'مکہ مکرمہ' : 'مدینہ منورہ') : city;
+  }
+  const occurrence = accommodations.slice(0, index + 1).filter((a) => a.city === city).length;
+  if (lang === 'ur') {
+    const cityUr = city === 'Makkah' ? 'مکہ مکرمہ' : 'مدینہ منورہ';
+    return `${cityUr} (${occurrence})`;
+  }
+  return `${city} (${occurrence === 1 ? '1st Stay' : occurrence === 2 ? '2nd Stay' : `Stay ${occurrence}`})`;
 }

@@ -69,6 +69,7 @@ export interface BookingRecord {
   groupHeadName: string;
   groupHeadPhone: string;
   remarks: string;
+  urduInstructions?: string;
   status: BookingStatus;
   language: AppLanguage;
   pilgrimCount: number;
@@ -97,6 +98,7 @@ export interface BookingFormState {
   groupHeadName: string;
   groupHeadPhone: string;
   remarks: string;
+  urduInstructions: string;
   status: BookingStatus;
   language: AppLanguage;
   departureFlight: FlightData;

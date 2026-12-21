@@ -11,14 +11,17 @@ import {
   FileSpreadsheet,
   AlertCircle,
   Sparkles,
+  RotateCcw,
 } from 'lucide-react';
-import { AGENCY_INFO, FIELD_LIMITS } from '../constants/agency';
+import { AGENCY_INFO, DEFAULT_URDU_INSTRUCTIONS, FIELD_LIMITS } from '../constants/agency';
 import { t } from '../i18n/translations';
 import { downloadPilgrimTemplate, parsePilgrimsExcel } from '../lib/excelImport';
 import {
   calculateNights,
   countPilgrimsByAgeGroup,
+  formatHotelRouteSummary,
   generateSafeId,
+  getHotelStayLabel,
   ValidationIssue,
 } from '../lib/utils';
 import {
@@ -124,6 +127,63 @@ export function BookingFormView({
       ...form,
       accommodations: form.accommodations.filter((_, i) => i !== idx).map((a, i) => ({ ...a, order: i })),
     });
+  }
+
+  function applySplitMakkahPreset() {
+    const pkg = form.accommodations[0]?.packageName || 'Economy Umrah';
+    const room = form.accommodations[0]?.roomType || 'Quad';
+    const existingFirstMakkah = form.accommodations.find((a) => a.city === 'Makkah');
+    const existingMadinah = form.accommodations.find((a) => a.city === 'Madinah');
+    const existingSecondMakkah = form.accommodations.filter((a) => a.city === 'Makkah')[1];
+
+    const preset: AccommodationEntry[] = [
+      existingFirstMakkah
+        ? { ...existingFirstMakkah, order: 0, city: 'Makkah' }
+        : {
+            id: generateSafeId('acc'),
+            order: 0,
+            packageName: pkg,
+            city: 'Makkah',
+            hotelName: '',
+            checkInDate: '',
+            checkOutDate: '',
+            nights: 0,
+            roomType: room,
+          },
+      existingMadinah
+        ? { ...existingMadinah, order: 1, city: 'Madinah' }
+        : {
+            id: generateSafeId('acc'),
+            order: 1,
+            packageName: pkg,
+            city: 'Madinah',
+            hotelName: '',
+            checkInDate: '',
+            checkOutDate: '',
+            nights: 0,
+            roomType: room,
+          },
+      existingSecondMakkah
+        ? { ...existingSecondMakkah, order: 2, city: 'Makkah' }
+        : {
+            id: generateSafeId('acc'),
+            order: 2,
+            packageName: pkg,
+            city: 'Makkah',
+            hotelName: '',
+            checkInDate: '',
+            checkOutDate: '',
+            nights: 0,
+            roomType: room,
+          },
+    ];
+    onChange({ ...form, accommodations: preset });
+    onNotify(
+      'success',
+      lang === 'ur'
+        ? 'مکہ ← مدینہ ← مکہ کے 3 مراحل سیٹ کر دیے گئے۔'
+        : 'Set 3-leg Makkah → Madinah → Makkah hotel sequence.'
+    );
   }
 
   function updateTransportation(idx: number, patch: Partial<TransportationEntry>) {
@@ -605,23 +665,41 @@ export function BookingFormView({
 
       {/* E. Accommodation Details */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-3 bg-emerald-800 text-white text-sm font-bold flex items-center justify-between gap-4">
-          <span>{t(lang, 'secE')}</span>
-          <button
-            type="button"
-            onClick={() => addAccommodation('Makkah')}
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold bg-white/15 hover:bg-white/25 text-white rounded-md transition-colors whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            {t(lang, 'addHotel')}
-          </button>
+        <div className="px-5 py-3 bg-emerald-800 text-white text-sm font-bold flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span>{t(lang, 'secE')}</span>
+            {form.accommodations.length > 0 && (
+              <span className="text-xs font-normal text-emerald-100">
+                ({formatHotelRouteSummary(form.accommodations)} ·{' '}
+                {form.accommodations.reduce((sum, a) => sum + (Number(a.nights) || 0), 0)}N)
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={applySplitMakkahPreset}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-teal-600 hover:bg-teal-500 text-white rounded-md transition-colors whitespace-nowrap"
+            >
+              {t(lang, 'splitStayPreset')}
+            </button>
+            <button
+              type="button"
+              onClick={() => addAccommodation('Makkah')}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold bg-white/15 hover:bg-white/25 text-white rounded-md transition-colors whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {t(lang, 'addHotel')}
+            </button>
+          </div>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-xs border-collapse min-w-[780px]">
+          <table className="w-full text-xs border-collapse min-w-[820px]">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+                <th className="py-2.5 px-2.5 text-center w-12">{t(lang, 'stayCol')}</th>
                 <th className="py-2.5 px-3 text-start">{t(lang, 'pkg')}</th>
-                <th className="py-2.5 px-3 text-start w-28">{t(lang, 'city')}</th>
+                <th className="py-2.5 px-3 text-start w-32">{t(lang, 'city')}</th>
                 <th className="py-2.5 px-3 text-start min-w-[200px]">{t(lang, 'hotelName')}</th>
                 <th className="py-2.5 px-3 text-start w-36">{t(lang, 'checkIn')}</th>
                 <th className="py-2.5 px-3 text-start w-36">{t(lang, 'checkOut')}</th>
@@ -633,6 +711,9 @@ export function BookingFormView({
             <tbody className="divide-y divide-slate-100">
               {form.accommodations.map((acc, idx) => (
                 <tr key={acc.id}>
+                  <td className="p-2 text-center font-mono text-xs font-semibold text-emerald-900 tabular-nums">
+                    {idx + 1}
+                  </td>
                   <td className="p-2">
                     <input
                       type="text"
@@ -652,6 +733,9 @@ export function BookingFormView({
                       <option value="Makkah">Makkah</option>
                       <option value="Madinah">Madinah</option>
                     </select>
+                    <div className="text-[11px] text-emerald-800 font-medium mt-0.5 px-1">
+                      {getHotelStayLabel(form.accommodations, idx, lang)}
+                    </div>
                   </td>
                   <td className="p-2">
                     <input
@@ -1007,7 +1091,7 @@ export function BookingFormView({
           <div className="px-5 py-3 bg-emerald-800 text-white text-sm font-bold">{t(lang, 'secH')}</div>
           <div className="p-5">
             <textarea
-              rows={5}
+              rows={4}
               value={form.remarks}
               maxLength={FIELD_LIMITS.remarks}
               onChange={(e) => updateField('remarks', e.target.value)}
@@ -1051,6 +1135,35 @@ export function BookingFormView({
           </div>
         </section>
       </div>
+
+      {/* Editable Urdu Instructions (ضروری ہدایات) printed at the bottom of every PDF */}
+      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-5 py-3 bg-emerald-800 text-white text-sm font-bold flex flex-wrap items-center justify-between gap-3">
+          <span>{t(lang, 'urduInstructionsTitle')}</span>
+          <button
+            type="button"
+            onClick={() => updateField('urduInstructions', DEFAULT_URDU_INSTRUCTIONS)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium bg-white/15 hover:bg-white/25 text-white rounded-md transition-colors whitespace-nowrap"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            {t(lang, 'resetInstructions')}
+          </button>
+        </div>
+        <div className="p-5">
+          <textarea
+            dir="rtl"
+            rows={10}
+            value={form.urduInstructions}
+            maxLength={FIELD_LIMITS.urduInstructions}
+            onChange={(e) => updateField('urduInstructions', e.target.value)}
+            className="w-full px-4 py-3 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600 leading-[2.1] resize-y"
+            style={{ fontFamily: '"Noto Nastaliq Urdu", "Noto Sans Arabic", serif' }}
+          />
+          <p className="text-xs text-slate-400 mt-1 text-end tabular-nums">
+            {(form.urduInstructions || '').length} / {FIELD_LIMITS.urduInstructions}
+          </p>
+        </div>
+      </section>
 
       {/* Excel Import Preview Modal */}
       {importPreview && (
