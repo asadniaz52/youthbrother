@@ -1,0 +1,268 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authoritative administrator allowlist document (server/console managed).",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["admin"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role"]
+    },
+    "AppCounter": {
+      "title": "AppCounter",
+      "description": "Yearly voucher number sequence counter and one-time sample seed flag.",
+      "type": "object",
+      "properties": {
+        "year": { "type": "number" },
+        "lastSequence": { "type": "number" },
+        "seededSample": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["year", "lastSequence", "seededSample", "updatedAt"]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "Core private Umrah booking voucher record accessible only to the administrator.",
+      "type": "object",
+      "properties": {
+        "voucherNumber": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^YB-[0-9]{4}-[0-9]{4,6}$"
+        },
+        "creationDate": { "type": "string", "maxLength": 20 },
+        "groupCode": { "type": "string", "maxLength": 64 },
+        "bookingReference": { "type": "string", "maxLength": 80 },
+        "verificationId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]{16,128}$"
+        },
+        "adults": { "type": "number" },
+        "children": { "type": "number" },
+        "infants": { "type": "number" },
+        "totalPilgrims": { "type": "number" },
+        "arrivalDate": { "type": "string", "maxLength": 20 },
+        "departureDate": { "type": "string", "maxLength": 20 },
+        "totalNights": { "type": "number" },
+        "ziyarat": { "type": "string", "maxLength": 120 },
+        "groupHeadName": { "type": "string", "maxLength": 160 },
+        "groupHeadPhone": { "type": "string", "maxLength": 60 },
+        "remarks": { "type": "string", "maxLength": 3000 },
+        "status": { "type": "string", "enum": ["Confirmed", "Pending", "Cancelled"] },
+        "language": { "type": "string", "enum": ["en", "ur"] },
+        "pilgrimCount": { "type": "number" },
+        "accommodationCount": { "type": "number" },
+        "transportCount": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "voucherNumber",
+        "creationDate",
+        "groupCode",
+        "bookingReference",
+        "verificationId",
+        "adults",
+        "children",
+        "infants",
+        "totalPilgrims",
+        "arrivalDate",
+        "departureDate",
+        "totalNights",
+        "ziyarat",
+        "groupHeadName",
+        "groupHeadPhone",
+        "remarks",
+        "status",
+        "language",
+        "pilgrimCount",
+        "accommodationCount",
+        "transportCount",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Flight": {
+      "title": "Flight",
+      "description": "Departure or return flight leg for a booking.",
+      "type": "object",
+      "properties": {
+        "direction": { "type": "string", "enum": ["departure", "return"] },
+        "airport": { "type": "string", "maxLength": 120 },
+        "sector": { "type": "string", "maxLength": 80 },
+        "flightNumber": { "type": "string", "maxLength": 40 },
+        "departureDate": { "type": "string", "maxLength": 20 },
+        "departureTime": { "type": "string", "maxLength": 20 },
+        "arrivalDate": { "type": "string", "maxLength": 20 },
+        "arrivalTime": { "type": "string", "maxLength": 20 },
+        "pnr": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "direction",
+        "airport",
+        "sector",
+        "flightNumber",
+        "departureDate",
+        "departureTime",
+        "arrivalDate",
+        "arrivalTime",
+        "pnr"
+      ]
+    },
+    "Accommodation": {
+      "title": "Accommodation",
+      "description": "Hotel stay entry in Makkah or Madinah for a booking.",
+      "type": "object",
+      "properties": {
+        "order": { "type": "number" },
+        "packageName": { "type": "string", "maxLength": 100 },
+        "city": { "type": "string", "enum": ["Makkah", "Madinah"] },
+        "hotelName": { "type": "string", "maxLength": 200 },
+        "checkInDate": { "type": "string", "maxLength": 20 },
+        "checkOutDate": { "type": "string", "maxLength": 20 },
+        "nights": { "type": "number" },
+        "roomType": { "type": "string", "maxLength": 100 }
+      },
+      "required": [
+        "order",
+        "packageName",
+        "city",
+        "hotelName",
+        "checkInDate",
+        "checkOutDate",
+        "nights",
+        "roomType"
+      ]
+    },
+    "Transportation": {
+      "title": "Transportation",
+      "description": "Ground transportation entry for a booking.",
+      "type": "object",
+      "properties": {
+        "order": { "type": "number" },
+        "transporter": { "type": "string", "maxLength": 160 },
+        "route": { "type": "string", "maxLength": 200 },
+        "transportType": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["order", "transporter", "route", "transportType"]
+    },
+    "Pilgrim": {
+      "title": "Pilgrim",
+      "description": "Sensitive mutamer/pilgrim PII stored exclusively in admin-only subcollection.",
+      "type": "object",
+      "properties": {
+        "order": { "type": "number" },
+        "pilgrimName": { "type": "string", "maxLength": 160 },
+        "passportNumber": { "type": "string", "maxLength": 40 },
+        "dateOfBirth": { "type": "string", "maxLength": 20 },
+        "ageGroup": { "type": "string", "enum": ["Adult", "Child", "Infant"] },
+        "childWithoutBed": { "type": "boolean" },
+        "visaNumber": { "type": "string", "maxLength": 60 },
+        "visaIssueDate": { "type": "string", "maxLength": 20 },
+        "groupCode": { "type": "string", "maxLength": 64 },
+        "mofaDate": { "type": "string", "maxLength": 20 }
+      },
+      "required": [
+        "order",
+        "pilgrimName",
+        "passportNumber",
+        "dateOfBirth",
+        "ageGroup",
+        "childWithoutBed",
+        "visaNumber",
+        "visaIssueDate",
+        "groupCode",
+        "mofaDate"
+      ]
+    },
+    "BookingVerification": {
+      "title": "BookingVerification",
+      "description": "Publicly readable non-sensitive booking verification summary linked to an unpredictable QR ID. Strictly excludes passport numbers, visa numbers, DOBs, MOFA dates, and phone numbers.",
+      "type": "object",
+      "properties": {
+        "voucherNumber": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^YB-[0-9]{4}-[0-9]{4,6}$"
+        },
+        "agencyName": { "type": "string", "maxLength": 120 },
+        "creationDate": { "type": "string", "maxLength": 20 },
+        "groupHeadName": { "type": "string", "maxLength": 160 },
+        "adults": { "type": "number" },
+        "children": { "type": "number" },
+        "infants": { "type": "number" },
+        "totalPilgrims": { "type": "number" },
+        "arrivalDate": { "type": "string", "maxLength": 20 },
+        "departureDate": { "type": "string", "maxLength": 20 },
+        "totalNights": { "type": "number" },
+        "ziyarat": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Confirmed", "Pending", "Cancelled"] },
+        "departureFlight": { "type": "object" },
+        "returnFlight": { "type": "object" },
+        "accommodations": { "type": "array" },
+        "transportation": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "voucherNumber",
+        "agencyName",
+        "creationDate",
+        "groupHeadName",
+        "adults",
+        "children",
+        "infants",
+        "totalPilgrims",
+        "arrivalDate",
+        "departureDate",
+        "totalNights",
+        "ziyarat",
+        "status",
+        "departureFlight",
+        "returnFlight",
+        "accommodations",
+        "transportation",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Read-only admin allowlist."
+    },
+    "/app_meta/{counterId}": {
+      "schema": { "$ref": "#/entities/AppCounter" },
+      "description": "Voucher numbering counter and seed flag."
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/Booking" },
+      "description": "Core private booking records (admin-only)."
+    },
+    "/bookings/{bookingId}/flights/{flightId}": {
+      "schema": { "$ref": "#/entities/Flight" },
+      "description": "Flight legs for a booking (admin-only)."
+    },
+    "/bookings/{bookingId}/accommodations/{accId}": {
+      "schema": { "$ref": "#/entities/Accommodation" },
+      "description": "Hotel accommodations for a booking (admin-only)."
+    },
+    "/bookings/{bookingId}/transportation/{transId}": {
+      "schema": { "$ref": "#/entities/Transportation" },
+      "description": "Transport entries for a booking (admin-only)."
+    },
+    "/bookings/{bookingId}/pilgrims/{pilgrimId}": {
+      "schema": { "$ref": "#/entities/Pilgrim" },
+      "description": "Sensitive mutamer/pilgrim PII records (admin-only)."
+    },
+    "/booking_verification/{verificationId}": {
+      "schema": { "$ref": "#/entities/BookingVerification" },
+      "description": "Public QR verification summary (single-doc get only, list denied, zero PII)."
+    }
+  }
+}

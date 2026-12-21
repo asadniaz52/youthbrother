@@ -1,0 +1,6 @@
+{
+  "name": "Youth Brothers — Umrah Booking PDF Generator",
+  "description": "Umrah booking voucher manager, Excel pilgrim importer, bilingual English/Urdu A4 PDF generator, and privacy-safe QR verification system for Youth Brothers Travel & Tours.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

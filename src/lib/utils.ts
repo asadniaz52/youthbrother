@@ -1,0 +1,248 @@
+import { AppLanguage, BookingFormState, BookingStatus, PilgrimEntry } from '../types/booking';
+import { FIELD_LIMITS } from '../constants/agency';
+
+export function todayIsoDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function formatVoucherNumber(year: number, seq: number): string {
+  return `YB-${year}-${String(seq).padStart(4, '0')}`;
+}
+
+export function generateSafeId(prefix = 'id'): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
+  }
+  const rand = Math.random().toString(36).slice(2, 12);
+  return `${prefix}_${Date.now().toString(36)}_${rand}`;
+}
+
+export function generateVerificationId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(18);
+    crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    return `ybv_${hex}`;
+  }
+  return `ybv_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}`;
+}
+
+export function calculateNights(startDate: string, endDate: string): number {
+  if (!startDate || !endDate) return 0;
+  const start = new Date(`${startDate}T00:00:00Z`);
+  const end = new Date(`${endDate}T00:00:00Z`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return 0;
+  const diff = Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+  return diff > 0 && diff <= 365 ? diff : 0;
+}
+
+export function clampString(val: unknown, maxLen: number): string {
+  if (val === null || val === undefined) return '';
+  return String(val).trim().slice(0, maxLen);
+}
+
+export function countPilgrimsByAgeGroup(pilgrims: PilgrimEntry[]): {
+  adults: number;
+  children: number;
+  infants: number;
+  total: number;
+} {
+  let adults = 0;
+  let children = 0;
+  let infants = 0;
+  for (const p of pilgrims) {
+    if (p.ageGroup === 'Adult') adults += 1;
+    else if (p.ageGroup === 'Child') children += 1;
+    else if (p.ageGroup === 'Infant') infants += 1;
+  }
+  return {
+    adults,
+    children,
+    infants,
+    total: adults + children + infants,
+  };
+}
+
+export function createEmptyBookingForm(language: AppLanguage = 'en', nextVoucherNumber = 'YB-2026-0001'): BookingFormState {
+  const today = todayIsoDate();
+  return {
+    voucherNumber: nextVoucherNumber,
+    creationDate: today,
+    groupCode: '',
+    bookingReference: '',
+    verificationId: generateVerificationId(),
+    adults: 0,
+    children: 0,
+    infants: 0,
+    totalPilgrims: 0,
+    arrivalDate: '',
+    departureDate: '',
+    totalNights: 0,
+    ziyarat: 'Included (Makkah & Madinah)',
+    groupHeadName: '',
+    groupHeadPhone: '',
+    remarks: '',
+    status: 'Confirmed',
+    language,
+    departureFlight: {
+      id: 'departure',
+      direction: 'departure',
+      airport: '',
+      sector: '',
+      flightNumber: '',
+      departureDate: '',
+      departureTime: '',
+      arrivalDate: '',
+      arrivalTime: '',
+      pnr: '',
+    },
+    returnFlight: {
+      id: 'return',
+      direction: 'return',
+      airport: '',
+      sector: '',
+      flightNumber: '',
+      departureDate: '',
+      departureTime: '',
+      arrivalDate: '',
+      arrivalTime: '',
+      pnr: '',
+    },
+    accommodations: [
+      {
+        id: generateSafeId('acc'),
+        order: 0,
+        packageName: 'Economy Umrah',
+        city: 'Makkah',
+        hotelName: '',
+        checkInDate: '',
+        checkOutDate: '',
+        nights: 0,
+        roomType: 'Quad',
+      },
+      {
+        id: generateSafeId('acc'),
+        order: 1,
+        packageName: 'Economy Umrah',
+        city: 'Madinah',
+        hotelName: '',
+        checkInDate: '',
+        checkOutDate: '',
+        nights: 0,
+        roomType: 'Quad',
+      },
+    ],
+    transportation: [
+      {
+        id: generateSafeId('trn'),
+        order: 0,
+        transporter: '',
+        route: 'Jeddah Airport → Makkah → Madinah → Jeddah Airport',
+        transportType: 'Air-Conditioned Bus',
+      },
+    ],
+    pilgrims: [],
+  };
+}
+
+export function buildVerifyUrl(verificationId: string): string {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  return `${origin}/verify/${encodeURIComponent(verificationId)}`;
+}
+
+export function extractVerificationIdFromLocation(): string | null {
+  if (typeof window === 'undefined') return null;
+  const pathname = window.location.pathname;
+  const pathMatch = pathname.match(/^\/verify\/([a-zA-Z0-9_-]{16,128})\/?$/);
+  if (pathMatch) return pathMatch[1];
+  const hashMatch = window.location.hash.match(/^#\/?verify\/([a-zA-Z0-9_-]{16,128})\/?$/);
+  if (hashMatch) return hashMatch[1];
+  const params = new URLSearchParams(window.location.search);
+  const queryId = params.get('verify');
+  if (queryId && /^[a-zA-Z0-9_-]{16,128}$/.test(queryId)) return queryId;
+  return null;
+}
+
+export function formatDisplayDate(isoDate: string): string {
+  if (!isoDate) return '—';
+  const d = new Date(`${isoDate}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return isoDate;
+  return d.toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+export interface ValidationIssue {
+  field: string;
+  message: string;
+}
+
+export function validateBookingForm(form: BookingFormState, lang: AppLanguage): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  if (!form.groupHeadName.trim()) {
+    issues.push({
+      field: 'groupHeadName',
+      message: lang === 'ur' ? 'گروپ ہیڈ کا نام ضروری ہے' : 'Group Head Name is required.',
+    });
+  }
+  if (!/^YB-[0-9]{4}-[0-9]{4,6}$/.test(form.voucherNumber)) {
+    issues.push({
+      field: 'voucherNumber',
+      message: lang === 'ur' ? 'واؤچر نمبر فارمیٹ غلط ہے (YB-YYYY-0001)' : 'Voucher Number must match YB-YYYY-0001.',
+    });
+  }
+  if (form.remarks.length > FIELD_LIMITS.remarks) {
+    issues.push({
+      field: 'remarks',
+      message: lang === 'ur' ? 'ریمارکس 3000 حروف سے کم ہونے چاہئیں' : 'Remarks must be under 3000 characters.',
+    });
+  }
+  if (form.pilgrims.length > 500) {
+    issues.push({
+      field: 'pilgrims',
+      message: lang === 'ur' ? 'زیادہ سے زیادہ 500 معتمرین کی اجازت ہے' : 'Maximum 500 pilgrims per voucher.',
+    });
+  }
+  form.pilgrims.forEach((p, idx) => {
+    if (!p.pilgrimName.trim()) {
+      issues.push({
+        field: `pilgrim_${idx}`,
+        message:
+          lang === 'ur'
+            ? `قطار ${idx + 1}: معتمر کا نام ضروری ہے`
+            : `Pilgrim row ${idx + 1}: Name is required.`,
+      });
+    }
+  });
+  return issues;
+}
+
+export function statusColorClasses(status: BookingStatus): string {
+  switch (status) {
+    case 'Confirmed':
+      return 'text-emerald-700 font-semibold';
+    case 'Pending':
+      return 'text-amber-700 font-semibold';
+    case 'Cancelled':
+      return 'text-red-700 font-semibold';
+    default:
+      return 'text-slate-700 font-medium';
+  }
+}
+
+export function statusLabel(status: BookingStatus, lang: AppLanguage): string {
+  if (lang === 'ur') {
+    if (status === 'Confirmed') return 'تصدیق شدہ';
+    if (status === 'Pending') return 'زیر التواء';
+    return 'منسوخ';
+  }
+  return status;
+}
