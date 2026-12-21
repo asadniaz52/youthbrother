@@ -5,6 +5,7 @@ import {
   Plane,
   Building2,
   Bus,
+  Users,
   ArrowLeft,
   Lock,
 } from 'lucide-react';
@@ -159,6 +160,24 @@ export function VerifyPageView({
                     <div className="font-bold text-slate-900 mt-0.5">{data.groupHeadName}</div>
                   </div>
                   <div>
+                    <div className="text-xs text-slate-500">{t(lang, 'groupHeadPhone')}</div>
+                    <div dir="ltr" className="font-mono text-slate-900 mt-0.5 tabular-nums">
+                      {data.groupHeadPhone || '—'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-slate-500">{t(lang, 'groupCode')}</div>
+                    <div dir="ltr" className="font-mono text-slate-900 mt-0.5 tabular-nums">
+                      {data.groupCode || '—'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-slate-500">{t(lang, 'bookingReference')}</div>
+                    <div dir="ltr" className="font-mono text-slate-900 mt-0.5 tabular-nums">
+                      {data.bookingReference || '—'}
+                    </div>
+                  </div>
+                  <div>
                     <div className="text-xs text-slate-500">{t(lang, 'arrivalDate')}</div>
                     <div dir="ltr" className="font-mono text-slate-900 mt-0.5 tabular-nums">
                       {formatDisplayDate(data.arrivalDate)}
@@ -302,6 +321,80 @@ export function VerifyPageView({
                     ))
                   )}
                 </div>
+              </section>
+
+              {/* Passengers / Mutamers Details (Masked) */}
+              <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between gap-2 text-sm font-bold text-emerald-900">
+                  <div className="flex items-center gap-2">
+                    <Users className="w-4 h-4 text-emerald-700" />
+                    <span>{t(lang, 'verifyPilgrims')}</span>
+                  </div>
+                  {Array.isArray(data.pilgrims) && data.pilgrims.length > 0 && (
+                    <span dir="ltr" className="text-xs font-mono font-semibold text-slate-500 tabular-nums">
+                      {data.pilgrims.length}
+                    </span>
+                  )}
+                </div>
+                {!Array.isArray(data.pilgrims) ? (
+                  <div className="p-5 text-xs text-slate-600 leading-relaxed">
+                    {t(lang, 'verifyPilgrimsEmpty')}
+                  </div>
+                ) : data.pilgrims.length === 0 ? (
+                  <div className="p-4 text-center text-xs text-slate-500">—</div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                          <th className="py-2 px-3 text-center w-10">{t(lang, 'pilgrimSr')}</th>
+                          <th className="py-2 px-3 text-start">{t(lang, 'pilgrimName')}</th>
+                          <th className="py-2 px-3 text-start whitespace-nowrap">{t(lang, 'passportNumber')}</th>
+                          <th className="py-2 px-3 text-start whitespace-nowrap">{t(lang, 'visaNumber')}</th>
+                          <th className="py-2 px-3 text-start whitespace-nowrap">{t(lang, 'ageGroup')}</th>
+                          <th className="py-2 px-3 text-start whitespace-nowrap">{t(lang, 'groupCode')}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {data.pilgrims.map((p, idx) => {
+                          const ageLabel =
+                            p.ageGroup === 'Child'
+                              ? t(lang, 'verifyAgeChild')
+                              : p.ageGroup === 'Infant'
+                                ? t(lang, 'verifyAgeInfant')
+                                : t(lang, 'verifyAgeAdult');
+                          return (
+                            <tr key={`${p.order}-${idx}`} className="hover:bg-slate-50/70">
+                              <td dir="ltr" className="py-2.5 px-3 text-center font-mono text-slate-500 tabular-nums">
+                                {idx + 1}
+                              </td>
+                              <td className="py-2.5 px-3 font-semibold text-slate-900">
+                                {p.pilgrimName}
+                              </td>
+                              <td dir="ltr" className="py-2.5 px-3 font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                                {p.passportMasked || '—'}
+                              </td>
+                              <td dir="ltr" className="py-2.5 px-3 font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                                {p.visaMasked || '—'}
+                              </td>
+                              <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                                <span>{ageLabel}</span>
+                                {p.childWithoutBed && (
+                                  <span className="ms-1.5 text-[11px] font-medium text-amber-700">
+                                    ({t(lang, 'verifyNoBed')})
+                                  </span>
+                                )}
+                              </td>
+                              <td dir="ltr" className="py-2.5 px-3 font-mono text-slate-600 tabular-nums whitespace-nowrap">
+                                {p.groupCode || data.groupCode || '—'}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </section>
 
               {/* Privacy Note */}

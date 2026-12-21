@@ -184,7 +184,7 @@
     },
     "BookingVerification": {
       "title": "BookingVerification",
-      "description": "Publicly readable non-sensitive booking verification summary linked to an unpredictable QR ID. Strictly excludes passport numbers, visa numbers, DOBs, MOFA dates, and phone numbers.",
+      "description": "Publicly readable booking verification summary linked to an unpredictable QR ID. Includes group head contact, group code, booking reference, and masked passenger list (passport/visa masked; DOBs and MOFA dates strictly excluded).",
       "type": "object",
       "properties": {
         "voucherNumber": {
@@ -195,6 +195,9 @@
         "agencyName": { "type": "string", "maxLength": 120 },
         "creationDate": { "type": "string", "maxLength": 20 },
         "groupHeadName": { "type": "string", "maxLength": 160 },
+        "groupHeadPhone": { "type": "string", "maxLength": 60 },
+        "groupCode": { "type": "string", "maxLength": 64 },
+        "bookingReference": { "type": "string", "maxLength": 80 },
         "adults": { "type": "number" },
         "children": { "type": "number" },
         "infants": { "type": "number" },
@@ -208,6 +211,7 @@
         "returnFlight": { "type": "object" },
         "accommodations": { "type": "array" },
         "transportation": { "type": "array" },
+        "pilgrims": { "type": "array" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -263,7 +267,7 @@
     },
     "/booking_verification/{verificationId}": {
       "schema": { "$ref": "#/entities/BookingVerification" },
-      "description": "Public QR verification summary (single-doc get only, list denied, zero PII)."
+      "description": "Public QR verification summary (single-doc get only, list denied, masked passport/visa and no DOB/MOFA)."
     }
   }
 }

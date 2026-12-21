@@ -192,6 +192,25 @@ service cloud.firestore {
         isStrLen(flight.pnr, 0, 40);
     }
 
+    function isValidVerificationPilgrim(p) {
+      return p is map &&
+        p.keys().hasAll([
+          'order', 'pilgrimName', 'passportMasked', 'visaMasked',
+          'ageGroup', 'childWithoutBed', 'groupCode'
+        ]) &&
+        p.keys().hasOnly([
+          'order', 'pilgrimName', 'passportMasked', 'visaMasked',
+          'ageGroup', 'childWithoutBed', 'groupCode'
+        ]) &&
+        isNumRange(p.order, 0, 500) &&
+        isStrLen(p.pilgrimName, 1, 160) &&
+        isStrLen(p.passportMasked, 0, 40) &&
+        isStrLen(p.visaMasked, 0, 60) &&
+        (p.ageGroup == 'Adult' || p.ageGroup == 'Child' || p.ageGroup == 'Infant') &&
+        p.childWithoutBed is bool &&
+        isStrLen(p.groupCode, 0, 64);
+    }
+
     function isValidVerification(data) {
       return data.keys().hasAll([
           'voucherNumber', 'agencyName', 'creationDate', 'groupHeadName',
@@ -202,16 +221,20 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'voucherNumber', 'agencyName', 'creationDate', 'groupHeadName',
+          'groupHeadPhone', 'groupCode', 'bookingReference',
           'adults', 'children', 'infants', 'totalPilgrims',
           'arrivalDate', 'departureDate', 'totalNights', 'ziyarat',
           'status', 'departureFlight', 'returnFlight',
-          'accommodations', 'transportation', 'updatedAt'
+          'accommodations', 'transportation', 'pilgrims', 'updatedAt'
         ]) &&
         isStrLen(data.voucherNumber, 10, 32) &&
         data.voucherNumber.matches('^YB-[0-9]{4}-[0-9]{4,6}$') &&
         isStrLen(data.agencyName, 1, 120) &&
         isStrLen(data.creationDate, 0, 20) &&
         isStrLen(data.groupHeadName, 1, 160) &&
+        (!('groupHeadPhone' in data) || isStrLen(data.groupHeadPhone, 0, 60)) &&
+        (!('groupCode' in data) || isStrLen(data.groupCode, 0, 64)) &&
+        (!('bookingReference' in data) || isStrLen(data.bookingReference, 0, 80)) &&
         isNumRange(data.adults, 0, 500) &&
         isNumRange(data.children, 0, 500) &&
         isNumRange(data.infants, 0, 500) &&
@@ -229,6 +252,11 @@ service cloud.firestore {
         data.transportation is list &&
         data.transportation.size() <= 25 &&
         (data.transportation.size() == 0 || data.transportation[0] is map) &&
+        (!('pilgrims' in data) || (
+          data.pilgrims is list &&
+          data.pilgrims.size() <= 500 &&
+          (data.pilgrims.size() == 0 || isValidVerificationPilgrim(data.pilgrims[0]))
+        )) &&
         data.updatedAt is timestamp;
     }
 
@@ -366,7 +394,7 @@ service cloud.firestore {
       }
     }
 
-    // Public QR verification summary (single-doc get by exact unpredictable ID, NO list, NO PII)
+    // Public QR verification summary (single-doc get by exact unpredictable ID, NO list, masked passport/visa, NO DOB/MOFA)
     match /booking_verification/{verificationId} {
       allow get: if isValidId(verificationId) && verificationId.size() >= 16;
       allow list: if false;
@@ -382,10 +410,11 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'voucherNumber', 'agencyName', 'creationDate', 'groupHeadName',
+          'groupHeadPhone', 'groupCode', 'bookingReference',
           'adults', 'children', 'infants', 'totalPilgrims',
           'arrivalDate', 'departureDate', 'totalNights', 'ziyarat',
           'status', 'departureFlight', 'returnFlight',
-          'accommodations', 'transportation', 'updatedAt'
+          'accommodations', 'transportation', 'pilgrims', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(verificationId);
     }

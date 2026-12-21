@@ -27,6 +27,7 @@ import {
   fetchBookingDetail,
   getNextVoucherNumberPreview,
   saveBooking,
+  syncAllBookingVerifications,
 } from './lib/bookingService';
 import { auth, db, testConnection } from './lib/firebase';
 import { exportVoucherPagesToPdf, triggerPrintVoucher } from './lib/pdfExport';
@@ -69,6 +70,8 @@ function AppContent() {
   const [bookings, setBookings] = useState<BookingRecord[]>([]);
   const [loadingList, setLoadingList] = useState(false);
   const [busyBookingId, setBusyBookingId] = useState<string | null>(null);
+  const [syncingVerifications, setSyncingVerifications] = useState(false);
+  const [syncProgress, setSyncProgress] = useState<{ done: number; total: number } | null>(null);
 
   // Form state
   const [activeForm, setActiveForm] = useState<BookingFormState>(() =>
@@ -301,6 +304,32 @@ function AppContent() {
       );
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Delete failed.');
+    }
+  }
+
+  async function handleSyncVerifications() {
+    if (syncingVerifications || bookings.length === 0) return;
+    setSyncingVerifications(true);
+    setSyncProgress({ done: 0, total: bookings.length });
+    try {
+      const { synced, failed } = await syncAllBookingVerifications(bookings, (done, total) => {
+        setSyncProgress({ done, total });
+      });
+      if (failed > 0) {
+        notify(
+          'error',
+          t(lang, 'syncPartialMsg')
+            .replace('{synced}', String(synced))
+            .replace('{failed}', String(failed))
+        );
+      } else {
+        notify('success', t(lang, 'syncDoneMsg').replace('{synced}', String(synced)));
+      }
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Verification sync failed.');
+    } finally {
+      setSyncingVerifications(false);
+      setSyncProgress(null);
     }
   }
 
@@ -628,6 +657,9 @@ function AppContent() {
               bookings={bookings}
               loading={loadingList}
               busyBookingId={busyBookingId}
+              syncing={syncingVerifications}
+              syncProgress={syncProgress}
+              onSyncVerifications={handleSyncVerifications}
               onCreateNew={handleStartNewVoucher}
               onEdit={handleEditById}
               onPreview={handlePreviewById}

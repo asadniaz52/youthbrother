@@ -7,6 +7,7 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  setDoc,
   writeBatch,
 } from 'firebase/firestore';
 import { AGENCY_INFO, DEFAULT_URDU_INSTRUCTIONS, FIELD_LIMITS } from '../constants/agency';
@@ -27,6 +28,7 @@ import {
   formatVoucherNumber,
   generateSafeId,
   generateVerificationId,
+  maskIdentifier,
 } from './utils';
 
 const COUNTERS_PATH = 'app_meta/counters';
@@ -60,11 +62,28 @@ function sanitizeFlightSummary(flight: FlightData) {
 
 function buildPublicVerificationPayload(form: BookingFormState, counts: { adults: number; children: number; infants: number; total: number }) {
   const nights = calculateNights(form.arrivalDate, form.departureDate) || Math.max(0, Math.min(365, Number(form.totalNights) || 0));
+  const fallbackGroupCode = clampString(form.groupCode, FIELD_LIMITS.groupCode);
+  const pilgrims = form.pilgrims
+    .slice(0, 500)
+    .map((p, idx) => ({
+      order: idx,
+      pilgrimName: clampString(p.pilgrimName, FIELD_LIMITS.pilgrimName),
+      passportMasked: clampString(maskIdentifier(p.passportNumber), FIELD_LIMITS.passportNumber),
+      visaMasked: clampString(maskIdentifier(p.visaNumber), FIELD_LIMITS.visaNumber),
+      ageGroup: p.ageGroup === 'Child' || p.ageGroup === 'Infant' ? p.ageGroup : ('Adult' as const),
+      childWithoutBed: Boolean(p.childWithoutBed),
+      groupCode: clampString(p.groupCode || fallbackGroupCode, FIELD_LIMITS.groupCode),
+    }))
+    .filter((p) => p.pilgrimName.length > 0);
+
   return {
     voucherNumber: clampString(form.voucherNumber, FIELD_LIMITS.voucherNumber),
     agencyName: AGENCY_INFO.name,
     creationDate: clampString(form.creationDate, FIELD_LIMITS.creationDate),
     groupHeadName: clampString(form.groupHeadName, FIELD_LIMITS.groupHeadName) || 'Group Head',
+    groupHeadPhone: clampString(form.groupHeadPhone, FIELD_LIMITS.groupHeadPhone),
+    groupCode: fallbackGroupCode,
+    bookingReference: clampString(form.bookingReference, FIELD_LIMITS.bookingReference),
     adults: counts.adults,
     children: counts.children,
     infants: counts.infants,
@@ -90,6 +109,7 @@ function buildPublicVerificationPayload(form: BookingFormState, counts: { adults
       route: clampString(trn.route, FIELD_LIMITS.route),
       transportType: clampString(trn.transportType, FIELD_LIMITS.transportType),
     })),
+    pilgrims,
     updatedAt: serverTimestamp(),
   };
 }
@@ -461,6 +481,53 @@ export async function fetchPublicVerification(verificationId: string): Promise<P
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
+}
+
+export async function syncAllBookingVerifications(
+  bookings: BookingRecord[],
+  onProgress?: (done: number, total: number) => void
+): Promise<{ synced: number; failed: number }> {
+  let synced = 0;
+  let failed = 0;
+  const total = bookings.length;
+
+  for (let i = 0; i < total; i += 1) {
+    const rec = bookings[i];
+    try {
+      const detail = await fetchBookingDetail(rec.id);
+      if (!detail.verificationId || detail.verificationId.length < 16) {
+        failed += 1;
+      } else {
+        const counts =
+          detail.pilgrims.length > 0
+            ? countPilgrimsByAgeGroup(detail.pilgrims)
+            : {
+                adults: Math.max(0, Math.min(500, Math.round(Number(detail.adults) || 0))),
+                children: Math.max(0, Math.min(500, Math.round(Number(detail.children) || 0))),
+                infants: Math.max(0, Math.min(500, Math.round(Number(detail.infants) || 0))),
+                total: Math.max(
+                  0,
+                  Math.min(
+                    1500,
+                    Math.round(Number(detail.adults) || 0) +
+                      Math.round(Number(detail.children) || 0) +
+                      Math.round(Number(detail.infants) || 0)
+                  )
+                ),
+              };
+        const payload = buildPublicVerificationPayload(detail, counts);
+        await setDoc(doc(db, 'booking_verification', detail.verificationId), payload);
+        synced += 1;
+      }
+    } catch (error) {
+      console.error(`Failed to sync verification for ${rec.voucherNumber}:`, error);
+      failed += 1;
+    } finally {
+      onProgress?.(i + 1, total);
+    }
+  }
+
+  return { synced, failed };
 }
 
 const SAMPLE_PILGRIMS: Array<Omit<PilgrimEntry, 'id' | 'order'>> = [

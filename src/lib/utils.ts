@@ -47,6 +47,21 @@ export function clampString(val: unknown, maxLen: number): string {
   return String(val).trim().slice(0, maxLen);
 }
 
+export function maskIdentifier(raw: string | null | undefined): string {
+  const value = (raw || '').trim();
+  if (!value) return '';
+  if (value.length >= 7) {
+    return `${value.slice(0, 2)}••••${value.slice(-3)}`;
+  }
+  if (value.length >= 4) {
+    return `${value.slice(0, 1)}•••${value.slice(-1)}`;
+  }
+  if (value.length === 3) {
+    return `${value[0]}•${value[2]}`;
+  }
+  return '••';
+}
+
 export function countPilgrimsByAgeGroup(pilgrims: PilgrimEntry[]): {
   adults: number;
   children: number;

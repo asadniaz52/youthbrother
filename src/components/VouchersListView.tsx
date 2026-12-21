@@ -7,6 +7,7 @@ import {
   Download,
   Printer,
   Trash2,
+  RefreshCw,
 } from 'lucide-react';
 import { t } from '../i18n/translations';
 import { AppLanguage, BookingRecord, BookingStatus } from '../types/booking';
@@ -17,6 +18,9 @@ interface VouchersListViewProps {
   bookings: BookingRecord[];
   loading: boolean;
   busyBookingId: string | null;
+  syncing: boolean;
+  syncProgress: { done: number; total: number } | null;
+  onSyncVerifications: () => Promise<void>;
   onCreateNew: () => void;
   onEdit: (id: string) => void;
   onPreview: (id: string) => void;
@@ -30,6 +34,9 @@ export function VouchersListView({
   bookings,
   loading,
   busyBookingId,
+  syncing,
+  syncProgress,
+  onSyncVerifications,
   onCreateNew,
   onEdit,
   onPreview,
@@ -76,14 +83,29 @@ export function VouchersListView({
             {bookings.length} {lang === 'ur' ? 'کل واؤچرز' : 'saved booking vouchers'}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onCreateNew}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-emerald-800 hover:bg-emerald-900 rounded-lg transition-colors whitespace-nowrap shrink-0"
-        >
-          <FilePlus2 className="w-4 h-4" />
-          {t(lang, 'createNewVoucher')}
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            disabled={syncing || loading || bookings.length === 0}
+            onClick={onSyncVerifications}
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-emerald-900 bg-white border border-emerald-200 hover:bg-emerald-50 rounded-lg transition-colors whitespace-nowrap disabled:opacity-60"
+          >
+            <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
+            {syncing && syncProgress
+              ? t(lang, 'syncingVerification')
+                  .replace('{done}', String(syncProgress.done))
+                  .replace('{total}', String(syncProgress.total))
+              : t(lang, 'syncVerification')}
+          </button>
+          <button
+            type="button"
+            onClick={onCreateNew}
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-emerald-800 hover:bg-emerald-900 rounded-lg transition-colors whitespace-nowrap"
+          >
+            <FilePlus2 className="w-4 h-4" />
+            {t(lang, 'createNewVoucher')}
+          </button>
+        </div>
       </div>
 
       {/* Filter & Search Bar */}

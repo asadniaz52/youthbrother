@@ -119,11 +119,24 @@ export interface FlightSummary {
   pnr: string;
 }
 
+export interface PublicVerificationPilgrim {
+  order: number;
+  pilgrimName: string;
+  passportMasked: string;
+  visaMasked: string;
+  ageGroup: AgeGroup;
+  childWithoutBed: boolean;
+  groupCode: string;
+}
+
 export interface PublicVerificationData {
   voucherNumber: string;
   agencyName: string;
   creationDate: string;
   groupHeadName: string;
+  groupHeadPhone?: string;
+  groupCode?: string;
+  bookingReference?: string;
   adults: number;
   children: number;
   infants: number;
@@ -149,6 +162,7 @@ export interface PublicVerificationData {
     route: string;
     transportType: string;
   }>;
+  pilgrims?: PublicVerificationPilgrim[];
   updatedAt?: unknown;
 }
 
