@@ -32,6 +32,7 @@ import {
   BookingStatus,
   FlightData,
   HotelCity,
+  PassengerGender,
   PilgrimEntry,
   TransportationEntry,
 } from '../types/booking';
@@ -227,11 +228,16 @@ export function BookingFormView({
       id: generateSafeId('pil'),
       order: form.pilgrims.length,
       pilgrimName: '',
+      fatherName: '',
+      gender: '',
       passportNumber: '',
+      passportExpiryDate: '',
+      nationality: '',
       dateOfBirth: '',
       ageGroup: 'Adult',
       childWithoutBed: false,
       visaNumber: '',
+      visaStatus: '',
       visaIssueDate: '',
       groupCode: form.groupCode || '',
       mofaDate: '',
@@ -462,7 +468,7 @@ export function BookingFormView({
               placeholder="e.g. Muhammad Tariq Khattak"
             />
           </div>
-          <div className="lg:col-span-2">
+          <div>
             <label className={labelCls}>{t(lang, 'groupHeadPhone')}</label>
             <input
               type="text"
@@ -470,6 +476,18 @@ export function BookingFormView({
               value={form.groupHeadPhone}
               maxLength={FIELD_LIMITS.groupHeadPhone}
               onChange={(e) => updateField('groupHeadPhone', e.target.value)}
+              className={`${inputCls} font-mono tabular-nums`}
+              placeholder="+92 333 0000000"
+            />
+          </div>
+          <div>
+            <label className={labelCls}>{t(lang, 'groupHeadWhatsapp')}</label>
+            <input
+              type="text"
+              dir="ltr"
+              value={form.groupHeadWhatsapp || ''}
+              maxLength={FIELD_LIMITS.groupHeadWhatsapp}
+              onChange={(e) => updateField('groupHeadWhatsapp', e.target.value)}
               className={`${inputCls} font-mono tabular-nums`}
               placeholder="+92 333 0000000"
             />
@@ -577,6 +595,17 @@ export function BookingFormView({
             <section key={key} className="bg-white border border-slate-200 rounded-xl overflow-hidden">
               <div className="px-5 py-3 bg-emerald-800 text-white text-sm font-bold">{title}</div>
               <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="sm:col-span-2">
+                  <label className={labelCls}>{t(lang, 'airlineName')}</label>
+                  <input
+                    type="text"
+                    value={flight.airlineName || ''}
+                    maxLength={FIELD_LIMITS.airlineName}
+                    onChange={(e) => updateFlight(key, { airlineName: e.target.value })}
+                    className={inputCls}
+                    placeholder="Saudia Airlines / PIA / Airblue"
+                  />
+                </div>
                 <div>
                   <label className={labelCls}>{t(lang, 'airport')}</label>
                   <input
@@ -961,16 +990,21 @@ export function BookingFormView({
           </div>
         ) : (
           <div className="overflow-x-auto max-h-[560px] overflow-y-auto">
-            <table className="w-full text-xs border-collapse min-w-[1060px]">
+            <table className="w-full text-xs border-collapse min-w-[1580px]">
               <thead className="sticky top-0 z-10">
                 <tr className="bg-slate-100 border-b border-slate-200 text-slate-700 font-semibold">
                   <th className="py-2 px-2 text-center w-10">{t(lang, 'pilgrimSr')}</th>
-                  <th className="py-2 px-2 text-start min-w-[180px]">{t(lang, 'pilgrimName')} *</th>
+                  <th className="py-2 px-2 text-start min-w-[170px]">{t(lang, 'pilgrimName')} *</th>
+                  <th className="py-2 px-2 text-start min-w-[150px]">{t(lang, 'fatherName')}</th>
+                  <th className="py-2 px-2 text-start w-24">{t(lang, 'gender')}</th>
                   <th className="py-2 px-2 text-start w-28">{t(lang, 'passportNumber')}</th>
+                  <th className="py-2 px-2 text-start w-32">{t(lang, 'passportExpiryDate')}</th>
+                  <th className="py-2 px-2 text-start w-28">{t(lang, 'nationality')}</th>
                   <th className="py-2 px-2 text-start w-32">{t(lang, 'dateOfBirth')}</th>
                   <th className="py-2 px-2 text-start w-24">{t(lang, 'ageGroup')}</th>
                   <th className="py-2 px-2 text-center w-20">{t(lang, 'childWithoutBed')}</th>
                   <th className="py-2 px-2 text-start w-28">{t(lang, 'visaNumber')}</th>
+                  <th className="py-2 px-2 text-start w-28">{t(lang, 'visaStatus')}</th>
                   <th className="py-2 px-2 text-start w-32">{t(lang, 'visaIssueDate')}</th>
                   <th className="py-2 px-2 text-start w-28">{t(lang, 'groupCode')}</th>
                   <th className="py-2 px-2 text-start w-32">{t(lang, 'mofaDate')}</th>
@@ -996,11 +1030,51 @@ export function BookingFormView({
                     <td className="p-1.5">
                       <input
                         type="text"
+                        value={p.fatherName || ''}
+                        maxLength={FIELD_LIMITS.fatherName}
+                        onChange={(e) => updatePilgrim(p.id, { fatherName: e.target.value })}
+                        className="w-full px-2 py-1.5 border border-slate-200 rounded text-xs focus:outline-none focus:ring-1 focus:ring-teal-600"
+                        placeholder="Father name"
+                      />
+                    </td>
+                    <td className="p-1.5">
+                      <select
+                        value={p.gender || ''}
+                        onChange={(e) => updatePilgrim(p.id, { gender: e.target.value as PassengerGender })}
+                        className="w-full px-1.5 py-1.5 border border-slate-200 rounded text-xs bg-white focus:outline-none focus:ring-1 focus:ring-teal-600"
+                      >
+                        <option value="">—</option>
+                        <option value="Male">Male</option>
+                        <option value="Female">Female</option>
+                        <option value="Other">Other</option>
+                      </select>
+                    </td>
+                    <td className="p-1.5">
+                      <input
+                        type="text"
                         value={p.passportNumber}
                         maxLength={FIELD_LIMITS.passportNumber}
                         onChange={(e) => updatePilgrim(p.id, { passportNumber: e.target.value.toUpperCase() })}
                         className="w-full px-2 py-1.5 border border-slate-200 rounded text-xs font-mono focus:outline-none focus:ring-1 focus:ring-teal-600"
                         placeholder="AB1234567"
+                      />
+                    </td>
+                    <td className="p-1.5">
+                      <input
+                        type="date"
+                        value={p.passportExpiryDate || ''}
+                        onChange={(e) => updatePilgrim(p.id, { passportExpiryDate: e.target.value })}
+                        className="w-full px-1.5 py-1.5 border border-slate-200 rounded text-xs tabular-nums focus:outline-none focus:ring-1 focus:ring-teal-600"
+                      />
+                    </td>
+                    <td className="p-1.5">
+                      <input
+                        type="text"
+                        value={p.nationality || ''}
+                        maxLength={FIELD_LIMITS.nationality}
+                        onChange={(e) => updatePilgrim(p.id, { nationality: e.target.value })}
+                        className="w-full px-2 py-1.5 border border-slate-200 rounded text-xs focus:outline-none focus:ring-1 focus:ring-teal-600"
+                        placeholder="Pakistani"
                       />
                     </td>
                     <td className="p-1.5">
@@ -1039,6 +1113,16 @@ export function BookingFormView({
                         onChange={(e) => updatePilgrim(p.id, { visaNumber: e.target.value })}
                         className="w-full px-2 py-1.5 border border-slate-200 rounded text-xs font-mono focus:outline-none focus:ring-1 focus:ring-teal-600"
                         placeholder="E600000000"
+                      />
+                    </td>
+                    <td className="p-1.5">
+                      <input
+                        type="text"
+                        value={p.visaStatus || ''}
+                        maxLength={FIELD_LIMITS.visaStatus}
+                        onChange={(e) => updatePilgrim(p.id, { visaStatus: e.target.value })}
+                        className="w-full px-2 py-1.5 border border-slate-200 rounded text-xs focus:outline-none focus:ring-1 focus:ring-teal-600"
+                        placeholder="Issued"
                       />
                     </td>
                     <td className="p-1.5">
@@ -1215,7 +1299,10 @@ export function BookingFormView({
                   <tr>
                     <th className="py-2 px-3 text-start">#</th>
                     <th className="py-2 px-3 text-start">{t(lang, 'pilgrimName')}</th>
+                    <th className="py-2 px-3 text-start">{t(lang, 'fatherName')}</th>
+                    <th className="py-2 px-3 text-start">{t(lang, 'gender')}</th>
                     <th className="py-2 px-3 text-start">{t(lang, 'passportNumber')}</th>
+                    <th className="py-2 px-3 text-start">{t(lang, 'nationality')}</th>
                     <th className="py-2 px-3 text-start">{t(lang, 'ageGroup')}</th>
                     <th className="py-2 px-3 text-start">{t(lang, 'visaNumber')}</th>
                     <th className="py-2 px-3 text-start">{t(lang, 'mofaDate')}</th>
@@ -1226,7 +1313,10 @@ export function BookingFormView({
                     <tr key={row.id}>
                       <td className="py-1.5 px-3 font-mono text-slate-500">{i + 1}</td>
                       <td className="py-1.5 px-3 font-medium text-slate-900">{row.pilgrimName}</td>
+                      <td className="py-1.5 px-3 text-slate-700">{row.fatherName || '—'}</td>
+                      <td className="py-1.5 px-3 text-slate-700">{row.gender || '—'}</td>
                       <td className="py-1.5 px-3 font-mono">{row.passportNumber || '—'}</td>
+                      <td className="py-1.5 px-3 text-slate-700">{row.nationality || '—'}</td>
                       <td className="py-1.5 px-3">{row.ageGroup}</td>
                       <td className="py-1.5 px-3 font-mono">{row.visaNumber || '—'}</td>
                       <td className="py-1.5 px-3 font-mono">{row.mofaDate || '—'}</td>

@@ -8,9 +8,12 @@ import {
   Printer,
   Trash2,
   RefreshCw,
+  CheckCircle2,
+  AlertTriangle,
+  X,
 } from 'lucide-react';
 import { t } from '../i18n/translations';
-import { AppLanguage, BookingRecord, BookingStatus } from '../types/booking';
+import { AppLanguage, BookingRecord, BookingStatus, SyncReport } from '../types/booking';
 import { formatDisplayDate, statusColorClasses, statusLabel } from '../lib/utils';
 
 interface VouchersListViewProps {
@@ -20,6 +23,8 @@ interface VouchersListViewProps {
   busyBookingId: string | null;
   syncing: boolean;
   syncProgress: { done: number; total: number } | null;
+  syncReport: SyncReport | null;
+  onCloseSyncReport: () => void;
   onSyncVerifications: () => Promise<void>;
   onCreateNew: () => void;
   onEdit: (id: string) => void;
@@ -36,6 +41,8 @@ export function VouchersListView({
   busyBookingId,
   syncing,
   syncProgress,
+  syncReport,
+  onCloseSyncReport,
   onSyncVerifications,
   onCreateNew,
   onEdit,
@@ -286,6 +293,155 @@ export function VouchersListView({
                 className="px-4 py-2 text-sm font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg disabled:opacity-60"
               >
                 {deleting ? '…' : t(lang, 'confirmDelete')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Synchronization Report Modal */}
+      {syncReport && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full max-h-[85vh] flex flex-col shadow-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {syncReport.failed > 0 ? (
+                  <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
+                )}
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-slate-900 truncate">
+                    {t(lang, 'syncReportTitle')}
+                  </h3>
+                  <p dir="ltr" className="text-xs text-slate-500 font-mono tabular-nums">
+                    {new Date(syncReport.completedAt).toLocaleString()}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onCloseSyncReport}
+                aria-label="Close report"
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-md"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-5 overflow-y-auto flex-1">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+                  <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">
+                    {t(lang, 'syncProcessed')}
+                  </div>
+                  <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+                    {syncReport.processed}
+                  </div>
+                </div>
+                <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3">
+                  <div className="text-[11px] font-semibold text-emerald-800 uppercase tracking-wide">
+                    {t(lang, 'syncSucceeded')}
+                  </div>
+                  <div className="text-2xl font-bold font-mono tabular-nums text-emerald-900 mt-1">
+                    {syncReport.succeeded}
+                  </div>
+                </div>
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
+                  <div className="text-[11px] font-semibold text-slate-600 uppercase tracking-wide">
+                    {t(lang, 'syncSkipped')}
+                  </div>
+                  <div className="text-2xl font-bold font-mono tabular-nums text-slate-800 mt-1">
+                    {syncReport.skipped}
+                  </div>
+                </div>
+                <div
+                  className={`border rounded-lg p-3 ${
+                    syncReport.failed > 0
+                      ? 'bg-red-50 border-red-200'
+                      : 'bg-slate-50 border-slate-200'
+                  }`}
+                >
+                  <div
+                    className={`text-[11px] font-semibold uppercase tracking-wide ${
+                      syncReport.failed > 0 ? 'text-red-800' : 'text-slate-500'
+                    }`}
+                  >
+                    {t(lang, 'syncFailed')}
+                  </div>
+                  <div
+                    className={`text-2xl font-bold font-mono tabular-nums mt-1 ${
+                      syncReport.failed > 0 ? 'text-red-900' : 'text-slate-800'
+                    }`}
+                  >
+                    {syncReport.failed}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="flex items-center justify-between px-4 py-2.5 bg-teal-50/60 border border-teal-200 rounded-lg text-xs">
+                  <span className="font-medium text-teal-900">{t(lang, 'syncBackfilled')}</span>
+                  <span className="font-mono font-bold text-teal-900 tabular-nums">
+                    {syncReport.backfilledVerificationIds}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs">
+                  <span className="font-medium text-slate-700">{t(lang, 'syncDuplicates')}</span>
+                  <span className="font-mono font-bold text-slate-900 tabular-nums">
+                    {syncReport.duplicatesRemoved}
+                  </span>
+                </div>
+              </div>
+
+              {syncReport.errors.length === 0 ? (
+                <div className="flex items-center gap-2.5 p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs font-medium text-emerald-900">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>{t(lang, 'syncNoErrors')}</span>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <h4 className="text-xs font-bold text-red-900 uppercase tracking-wide">
+                    {t(lang, 'syncErrorReport')} ({syncReport.errors.length})
+                  </h4>
+                  <div className="border border-red-200 rounded-lg overflow-hidden max-h-56 overflow-y-auto">
+                    <table className="w-full text-xs border-collapse">
+                      <thead className="sticky top-0 bg-red-50 border-b border-red-200 text-red-900">
+                        <tr>
+                          <th className="py-2 px-3 text-start whitespace-nowrap">{t(lang, 'colVoucherNo')}</th>
+                          <th className="py-2 px-3 text-start whitespace-nowrap">Booking ID</th>
+                          <th className="py-2 px-3 text-start">Reason</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-red-100 bg-white">
+                        {syncReport.errors.map((err, idx) => (
+                          <tr key={`${err.bookingId}-${idx}`}>
+                            <td className="py-2 px-3 font-mono font-semibold text-slate-900 whitespace-nowrap" dir="ltr">
+                              {err.voucherNumber}
+                            </td>
+                            <td className="py-2 px-3 font-mono text-slate-600 whitespace-nowrap" dir="ltr">
+                              {err.bookingId}
+                            </td>
+                            <td className="py-2 px-3 text-red-800">{err.reason}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex justify-end">
+              <button
+                type="button"
+                onClick={onCloseSyncReport}
+                className="px-4 py-2 text-sm font-semibold text-white bg-emerald-800 hover:bg-emerald-900 rounded-lg"
+              >
+                {lang === 'ur' ? 'بند کریں' : 'Close'}
               </button>
             </div>
           </div>

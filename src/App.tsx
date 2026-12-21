@@ -6,10 +6,12 @@ import {
   LayoutDashboard,
   FilePlus2,
   Files,
+  History,
   LogOut,
   Menu,
   X,
 } from 'lucide-react';
+import { AccessLogsView } from './components/AccessLogsView';
 import { AuthGate } from './components/AuthGate';
 import { BookingFormView } from './components/BookingFormView';
 import { DashboardView } from './components/DashboardView';
@@ -27,7 +29,7 @@ import {
   fetchBookingDetail,
   getNextVoucherNumberPreview,
   saveBooking,
-  syncAllBookingVerifications,
+  syncAllVouchers,
 } from './lib/bookingService';
 import { auth, db, testConnection } from './lib/firebase';
 import { exportVoucherPagesToPdf, triggerPrintVoucher } from './lib/pdfExport';
@@ -38,7 +40,13 @@ import {
   ValidationIssue,
   validateBookingForm,
 } from './lib/utils';
-import { AppLanguage, AppView, BookingFormState, BookingRecord } from './types/booking';
+import {
+  AppLanguage,
+  AppView,
+  BookingFormState,
+  BookingRecord,
+  SyncReport,
+} from './types/booking';
 
 function isAllowedAdminEmail(email: string | null | undefined): boolean {
   if (!email) return false;
@@ -72,6 +80,7 @@ function AppContent() {
   const [busyBookingId, setBusyBookingId] = useState<string | null>(null);
   const [syncingVerifications, setSyncingVerifications] = useState(false);
   const [syncProgress, setSyncProgress] = useState<{ done: number; total: number } | null>(null);
+  const [syncReport, setSyncReport] = useState<SyncReport | null>(null);
 
   // Form state
   const [activeForm, setActiveForm] = useState<BookingFormState>(() =>
@@ -308,22 +317,28 @@ function AppContent() {
   }
 
   async function handleSyncVerifications() {
-    if (syncingVerifications || bookings.length === 0) return;
+    if (syncingVerifications) return;
     setSyncingVerifications(true);
     setSyncProgress({ done: 0, total: bookings.length });
     try {
-      const { synced, failed } = await syncAllBookingVerifications(bookings, (done, total) => {
+      const report = await syncAllVouchers((done, total) => {
         setSyncProgress({ done, total });
       });
-      if (failed > 0) {
+      setSyncReport(report);
+      await refreshBookings();
+      if (report.failed > 0) {
         notify(
           'error',
-          t(lang, 'syncPartialMsg')
-            .replace('{synced}', String(synced))
-            .replace('{failed}', String(failed))
+          t(lang, 'syncPartialMsg').replace('{failed}', String(report.failed))
         );
       } else {
-        notify('success', t(lang, 'syncDoneMsg').replace('{synced}', String(synced)));
+        notify(
+          'success',
+          t(lang, 'syncDoneMsg')
+            .replace('{synced}', String(report.succeeded))
+            .replace('{skipped}', String(report.skipped))
+            .replace('{failed}', String(report.failed))
+        );
       }
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Verification sync failed.');
@@ -446,6 +461,7 @@ function AppContent() {
     { id: 'dashboard', label: t(lang, 'navDashboard'), icon: LayoutDashboard },
     { id: 'form', label: t(lang, 'navNewVoucher'), icon: FilePlus2 },
     { id: 'vouchers', label: t(lang, 'navAllVouchers'), icon: Files },
+    { id: 'logs', label: t(lang, 'navAccessLogs'), icon: History },
   ];
 
   const handleNavClick = (id: AppView) => {
@@ -462,11 +478,13 @@ function AppContent() {
       ? t(lang, 'navDashboard')
       : view === 'vouchers'
         ? t(lang, 'navAllVouchers')
-        : view === 'preview'
-          ? t(lang, 'previewPdf')
-          : activeForm.id
-            ? t(lang, 'editBooking')
-            : t(lang, 'navNewVoucher');
+        : view === 'logs'
+          ? t(lang, 'navAccessLogs')
+          : view === 'preview'
+            ? t(lang, 'previewPdf')
+            : activeForm.id
+              ? t(lang, 'editBooking')
+              : t(lang, 'navNewVoucher');
 
   return (
     <div dir={isRtl ? 'rtl' : 'ltr'} className="min-h-screen bg-slate-50 flex">
@@ -659,6 +677,8 @@ function AppContent() {
               busyBookingId={busyBookingId}
               syncing={syncingVerifications}
               syncProgress={syncProgress}
+              syncReport={syncReport}
+              onCloseSyncReport={() => setSyncReport(null)}
               onSyncVerifications={handleSyncVerifications}
               onCreateNew={handleStartNewVoucher}
               onEdit={handleEditById}
@@ -668,6 +688,8 @@ function AppContent() {
               onDelete={handleDeleteBooking}
             />
           )}
+
+          {view === 'logs' && <AccessLogsView lang={lang} />}
 
           {view === 'form' && (
             <BookingFormView

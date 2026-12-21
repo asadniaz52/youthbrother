@@ -1,13 +1,14 @@
+import { User } from 'firebase/auth';
 import {
   collection,
   doc,
   getDoc,
   getDocs,
   limit,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import { AGENCY_INFO, DEFAULT_URDU_INSTRUCTIONS, FIELD_LIMITS } from '../constants/agency';
@@ -16,26 +17,65 @@ import {
   BookingFormState,
   BookingRecord,
   FlightData,
+  PassengerGender,
   PilgrimEntry,
   PublicVerificationData,
+  StaffRole,
+  SyncErrorItem,
+  SyncReport,
   TransportationEntry,
+  VerificationAccessAction,
+  VerificationAccessLog,
 } from '../types/booking';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import {
   calculateNights,
   clampString,
   countPilgrimsByAgeGroup,
+  dedupePilgrims,
   formatVoucherNumber,
   generateSafeId,
   generateVerificationId,
-  maskIdentifier,
 } from './utils';
 
 const COUNTERS_PATH = 'app_meta/counters';
 
+function timestampToMs(val: unknown): number {
+  if (!val) return 0;
+  if (typeof val === 'number') return val;
+  if (typeof val === 'string') {
+    const t = Date.parse(val);
+    return Number.isNaN(t) ? 0 : t;
+  }
+  if (typeof val === 'object' && val !== null) {
+    if ('toMillis' in val && typeof (val as { toMillis: unknown }).toMillis === 'function') {
+      return (val as { toMillis: () => number }).toMillis();
+    }
+    if ('seconds' in val && typeof (val as { seconds: unknown }).seconds === 'number') {
+      return (val as { seconds: number }).seconds * 1000;
+    }
+  }
+  return 0;
+}
+
+function normalizeGenderValue(raw: unknown): PassengerGender {
+  if (raw === 'Male' || raw === 'Female' || raw === 'Other') return raw;
+  return '';
+}
+
+function sortByOrder<T extends { order?: number; id: string }>(items: T[]): T[] {
+  return [...items].sort((a, b) => {
+    const oa = typeof a.order === 'number' && Number.isFinite(a.order) ? a.order : Number.MAX_SAFE_INTEGER;
+    const ob = typeof b.order === 'number' && Number.isFinite(b.order) ? b.order : Number.MAX_SAFE_INTEGER;
+    if (oa !== ob) return oa - ob;
+    return a.id.localeCompare(b.id);
+  });
+}
+
 function sanitizeFlight(flight: FlightData, direction: 'departure' | 'return') {
   return {
     direction,
+    airlineName: clampString(flight.airlineName, FIELD_LIMITS.airlineName),
     airport: clampString(flight.airport, FIELD_LIMITS.airport),
     sector: clampString(flight.sector, FIELD_LIMITS.sector),
     flightNumber: clampString(flight.flightNumber, FIELD_LIMITS.flightNumber),
@@ -49,6 +89,7 @@ function sanitizeFlight(flight: FlightData, direction: 'departure' | 'return') {
 
 function sanitizeFlightSummary(flight: FlightData) {
   return {
+    airlineName: clampString(flight.airlineName, FIELD_LIMITS.airlineName),
     airport: clampString(flight.airport, FIELD_LIMITS.airport),
     sector: clampString(flight.sector, FIELD_LIMITS.sector),
     flightNumber: clampString(flight.flightNumber, FIELD_LIMITS.flightNumber),
@@ -60,29 +101,54 @@ function sanitizeFlightSummary(flight: FlightData) {
   };
 }
 
-function buildPublicVerificationPayload(form: BookingFormState, counts: { adults: number; children: number; infants: number; total: number }) {
-  const nights = calculateNights(form.arrivalDate, form.departureDate) || Math.max(0, Math.min(365, Number(form.totalNights) || 0));
-  const fallbackGroupCode = clampString(form.groupCode, FIELD_LIMITS.groupCode);
-  const pilgrims = form.pilgrims
-    .slice(0, 500)
-    .map((p, idx) => ({
-      order: idx,
-      pilgrimName: clampString(p.pilgrimName, FIELD_LIMITS.pilgrimName),
-      passportMasked: clampString(maskIdentifier(p.passportNumber), FIELD_LIMITS.passportNumber),
-      visaMasked: clampString(maskIdentifier(p.visaNumber), FIELD_LIMITS.visaNumber),
-      ageGroup: p.ageGroup === 'Child' || p.ageGroup === 'Infant' ? p.ageGroup : ('Adult' as const),
-      childWithoutBed: Boolean(p.childWithoutBed),
-      groupCode: clampString(p.groupCode || fallbackGroupCode, FIELD_LIMITS.groupCode),
-    }))
-    .filter((p) => p.pilgrimName.length > 0);
+function sanitizePilgrim(p: PilgrimEntry, idx: number, fallbackGroupCode: string) {
+  return {
+    order: idx,
+    pilgrimName: clampString(p.pilgrimName, FIELD_LIMITS.pilgrimName),
+    fatherName: clampString(p.fatherName, FIELD_LIMITS.fatherName),
+    gender: normalizeGenderValue(p.gender),
+    passportNumber: clampString(p.passportNumber, FIELD_LIMITS.passportNumber),
+    passportExpiryDate: clampString(p.passportExpiryDate, FIELD_LIMITS.passportExpiryDate),
+    nationality: clampString(p.nationality, FIELD_LIMITS.nationality),
+    dateOfBirth: clampString(p.dateOfBirth, FIELD_LIMITS.date),
+    ageGroup: p.ageGroup === 'Child' || p.ageGroup === 'Infant' ? p.ageGroup : ('Adult' as const),
+    childWithoutBed: Boolean(p.childWithoutBed),
+    visaNumber: clampString(p.visaNumber, FIELD_LIMITS.visaNumber),
+    visaStatus: clampString(p.visaStatus, FIELD_LIMITS.visaStatus),
+    visaIssueDate: clampString(p.visaIssueDate, FIELD_LIMITS.date),
+    groupCode: clampString(p.groupCode || fallbackGroupCode, FIELD_LIMITS.groupCode),
+    mofaDate: clampString(p.mofaDate, FIELD_LIMITS.date),
+  };
+}
+
+/**
+ * Builds the full original voucher snapshot stored under `booking_verification/{verificationId}`
+ * so anyone scanning the exact unpredictable QR code can view the original A4 PDF voucher
+ * directly without login. Listing/enumeration remains blocked in Firestore rules.
+ */
+function buildPublicVerificationPayload(
+  form: BookingFormState,
+  counts: { adults: number; children: number; infants: number; total: number },
+  bookingId: string
+) {
+  const nights =
+    calculateNights(form.arrivalDate, form.departureDate) ||
+    Math.max(0, Math.min(365, Number(form.totalNights) || 0));
+
+  const cleanPilgrims = form.pilgrims.slice(0, 500).map((p, idx) => ({
+    id: p.id || `pil_${idx + 1}`,
+    ...sanitizePilgrim(p, idx, form.groupCode),
+  }));
 
   return {
+    bookingId,
     voucherNumber: clampString(form.voucherNumber, FIELD_LIMITS.voucherNumber),
     agencyName: AGENCY_INFO.name,
     creationDate: clampString(form.creationDate, FIELD_LIMITS.creationDate),
     groupHeadName: clampString(form.groupHeadName, FIELD_LIMITS.groupHeadName) || 'Group Head',
     groupHeadPhone: clampString(form.groupHeadPhone, FIELD_LIMITS.groupHeadPhone),
-    groupCode: fallbackGroupCode,
+    groupHeadWhatsapp: clampString(form.groupHeadWhatsapp, FIELD_LIMITS.groupHeadWhatsapp),
+    groupCode: clampString(form.groupCode, FIELD_LIMITS.groupCode),
     bookingReference: clampString(form.bookingReference, FIELD_LIMITS.bookingReference),
     adults: counts.adults,
     children: counts.children,
@@ -92,16 +158,24 @@ function buildPublicVerificationPayload(form: BookingFormState, counts: { adults
     departureDate: clampString(form.departureDate, FIELD_LIMITS.departureDate),
     totalNights: nights,
     ziyarat: clampString(form.ziyarat, FIELD_LIMITS.ziyarat),
+    remarks: clampString(form.remarks, FIELD_LIMITS.remarks),
+    urduInstructions: clampString(
+      form.urduInstructions ?? DEFAULT_URDU_INSTRUCTIONS,
+      FIELD_LIMITS.urduInstructions
+    ),
+    language: (form.language === 'ur' ? 'ur' : 'en') as 'en' | 'ur',
     status: form.status,
     departureFlight: sanitizeFlightSummary(form.departureFlight),
     returnFlight: sanitizeFlightSummary(form.returnFlight),
     accommodations: form.accommodations.slice(0, 25).map((acc) => ({
       packageName: clampString(acc.packageName, FIELD_LIMITS.packageName),
-      city: acc.city === 'Madinah' ? 'Madinah' : 'Makkah',
+      city: (acc.city === 'Madinah' ? 'Madinah' : 'Makkah') as 'Makkah' | 'Madinah',
       hotelName: clampString(acc.hotelName, FIELD_LIMITS.hotelName),
       checkInDate: clampString(acc.checkInDate, FIELD_LIMITS.date),
       checkOutDate: clampString(acc.checkOutDate, FIELD_LIMITS.date),
-      nights: calculateNights(acc.checkInDate, acc.checkOutDate) || Math.max(0, Math.min(365, Number(acc.nights) || 0)),
+      nights:
+        calculateNights(acc.checkInDate, acc.checkOutDate) ||
+        Math.max(0, Math.min(365, Number(acc.nights) || 0)),
       roomType: clampString(acc.roomType, FIELD_LIMITS.roomType),
     })),
     transportation: form.transportation.slice(0, 25).map((trn) => ({
@@ -109,9 +183,30 @@ function buildPublicVerificationPayload(form: BookingFormState, counts: { adults
       route: clampString(trn.route, FIELD_LIMITS.route),
       transportType: clampString(trn.transportType, FIELD_LIMITS.transportType),
     })),
-    pilgrims,
+    pilgrims: cleanPilgrims,
     updatedAt: serverTimestamp(),
   };
+}
+
+export async function resolveUserRole(user: User | null): Promise<StaffRole | null> {
+  if (!user || !user.emailVerified) return null;
+  const emailNorm = (user.email || '').toLowerCase();
+  if ((AGENCY_INFO.adminEmails as readonly string[]).includes(emailNorm)) {
+    return 'admin';
+  }
+  try {
+    const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+    if (adminSnap.exists()) return 'admin';
+  } catch {
+    // Continue to staff allowlist check
+  }
+  try {
+    const staffSnap = await getDoc(doc(db, 'staff', user.uid));
+    if (staffSnap.exists()) return 'staff';
+  } catch {
+    // Not authorized
+  }
+  return null;
 }
 
 export async function getNextVoucherNumberPreview(): Promise<string> {
@@ -129,40 +224,92 @@ export async function getNextVoucherNumberPreview(): Promise<string> {
   }
 }
 
+/**
+ * Fetches bookings without orderBy('updatedAt') so legacy documents lacking `updatedAt`
+ * are never silently excluded by Firestore. Sorts newest-first in memory.
+ */
 export async function fetchAllBookings(): Promise<BookingRecord[]> {
   const path = 'bookings';
   try {
-    const q = query(collection(db, path), orderBy('updatedAt', 'desc'), limit(200));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => ({
-      id: d.id,
-      ...(d.data() as Omit<BookingRecord, 'id'>),
-    }));
+    const snap = await getDocs(collection(db, path));
+    const list = snap.docs.map((d) => {
+      const raw = d.data() as Partial<BookingRecord>;
+      return {
+        id: d.id,
+        voucherNumber: raw.voucherNumber || '',
+        creationDate: raw.creationDate || '',
+        groupCode: raw.groupCode || '',
+        bookingReference: raw.bookingReference || '',
+        verificationId: raw.verificationId || '',
+        adults: Number(raw.adults) || 0,
+        children: Number(raw.children) || 0,
+        infants: Number(raw.infants) || 0,
+        totalPilgrims: Number(raw.totalPilgrims) || 0,
+        arrivalDate: raw.arrivalDate || '',
+        departureDate: raw.departureDate || '',
+        totalNights: Number(raw.totalNights) || 0,
+        ziyarat: raw.ziyarat || '',
+        groupHeadName: raw.groupHeadName || '',
+        groupHeadPhone: raw.groupHeadPhone || '',
+        groupHeadWhatsapp: raw.groupHeadWhatsapp || '',
+        remarks: raw.remarks || '',
+        urduInstructions: raw.urduInstructions,
+        status: raw.status || 'Confirmed',
+        language: raw.language || 'en',
+        pilgrimCount: Number(raw.pilgrimCount) || 0,
+        accommodationCount: Number(raw.accommodationCount) || 0,
+        transportCount: Number(raw.transportCount) || 0,
+        ownerUid: raw.ownerUid || '',
+        createdAt: raw.createdAt,
+        updatedAt: raw.updatedAt,
+      } satisfies BookingRecord;
+    });
+
+    list.sort((a, b) => {
+      const ta = timestampToMs(a.updatedAt) || timestampToMs(a.createdAt) || timestampToMs(a.creationDate);
+      const tb = timestampToMs(b.updatedAt) || timestampToMs(b.createdAt) || timestampToMs(b.creationDate);
+      if (tb !== ta) return tb - ta;
+      return b.voucherNumber.localeCompare(a.voucherNumber);
+    });
+    return list;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
-export async function fetchBookingDetail(bookingId: string): Promise<BookingFormState> {
+/**
+ * Fetches full booking detail including all subcollections WITHOUT orderBy('order')
+ * so legacy subcollection documents missing the `order` field are never dropped.
+ * Deduplicates duplicate passenger records safely in memory.
+ */
+export async function fetchBookingDetailWithMeta(bookingId: string): Promise<{
+  booking: BookingFormState;
+  duplicatesRemoved: number;
+}> {
   const basePath = `bookings/${bookingId}`;
   try {
     const [bookingSnap, flightsSnap, accSnap, trnSnap, pilSnap] = await Promise.all([
       getDoc(doc(db, 'bookings', bookingId)),
       getDocs(query(collection(db, basePath, 'flights'), limit(10))),
-      getDocs(query(collection(db, basePath, 'accommodations'), orderBy('order', 'asc'), limit(50))),
-      getDocs(query(collection(db, basePath, 'transportation'), orderBy('order', 'asc'), limit(50))),
-      getDocs(query(collection(db, basePath, 'pilgrims'), orderBy('order', 'asc'), limit(500))),
+      getDocs(query(collection(db, basePath, 'accommodations'), limit(50))),
+      getDocs(query(collection(db, basePath, 'transportation'), limit(50))),
+      getDocs(query(collection(db, basePath, 'pilgrims'), limit(500))),
     ]);
 
     if (!bookingSnap.exists()) {
       throw new Error('Booking not found.');
     }
 
-    const b = bookingSnap.data() as Omit<BookingRecord, 'id'>;
-    const flights = flightsSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FlightData, 'id'>) }));
-    const dep = flights.find((f) => f.direction === 'departure') ?? {
+    const b = bookingSnap.data() as Partial<BookingRecord>;
+    const flights = flightsSnap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<FlightData, 'id'>),
+    }));
+
+    const dep = flights.find((f) => f.direction === 'departure' || f.id === 'departure') ?? {
       id: 'departure',
       direction: 'departure' as const,
+      airlineName: '',
       airport: '',
       sector: '',
       flightNumber: '',
@@ -172,9 +319,10 @@ export async function fetchBookingDetail(bookingId: string): Promise<BookingForm
       arrivalTime: '',
       pnr: '',
     };
-    const ret = flights.find((f) => f.direction === 'return') ?? {
+    const ret = flights.find((f) => f.direction === 'return' || f.id === 'return') ?? {
       id: 'return',
       direction: 'return' as const,
+      airlineName: '',
       airport: '',
       sector: '',
       flightNumber: '',
@@ -185,63 +333,130 @@ export async function fetchBookingDetail(bookingId: string): Promise<BookingForm
       pnr: '',
     };
 
-    const accommodations: AccommodationEntry[] = accSnap.docs.map((d) => ({
-      id: d.id,
-      ...(d.data() as Omit<AccommodationEntry, 'id'>),
-    }));
-    const transportation: TransportationEntry[] = trnSnap.docs.map((d) => ({
-      id: d.id,
-      ...(d.data() as Omit<TransportationEntry, 'id'>),
-    }));
-    const pilgrims: PilgrimEntry[] = pilSnap.docs.map((d) => ({
-      id: d.id,
-      ...(d.data() as Omit<PilgrimEntry, 'id'>),
-    }));
+    const accommodations: AccommodationEntry[] = sortByOrder(
+      accSnap.docs.map((d) => {
+        const raw = d.data() as Partial<AccommodationEntry>;
+        return {
+          id: d.id,
+          order: typeof raw.order === 'number' ? raw.order : Number.MAX_SAFE_INTEGER,
+          packageName: raw.packageName || '',
+          city: (raw.city === 'Madinah' ? 'Madinah' : 'Makkah') as 'Makkah' | 'Madinah',
+          hotelName: raw.hotelName || '',
+          checkInDate: raw.checkInDate || '',
+          checkOutDate: raw.checkOutDate || '',
+          nights: Number(raw.nights) || 0,
+          roomType: raw.roomType || '',
+        };
+      })
+    ).map((a, idx) => ({ ...a, order: idx }));
+
+    const transportation: TransportationEntry[] = sortByOrder(
+      trnSnap.docs.map((d) => {
+        const raw = d.data() as Partial<TransportationEntry>;
+        return {
+          id: d.id,
+          order: typeof raw.order === 'number' ? raw.order : Number.MAX_SAFE_INTEGER,
+          transporter: raw.transporter || '',
+          route: raw.route || '',
+          transportType: raw.transportType || '',
+        };
+      })
+    ).map((tr, idx) => ({ ...tr, order: idx }));
+
+    const rawPilgrims: PilgrimEntry[] = sortByOrder(
+      pilSnap.docs.map((d) => {
+        const raw = d.data() as Partial<PilgrimEntry>;
+        return {
+          id: d.id,
+          order: typeof raw.order === 'number' ? raw.order : Number.MAX_SAFE_INTEGER,
+          pilgrimName: raw.pilgrimName || '',
+          fatherName: raw.fatherName || '',
+          gender: normalizeGenderValue(raw.gender),
+          passportNumber: raw.passportNumber || '',
+          passportExpiryDate: raw.passportExpiryDate || '',
+          nationality: raw.nationality || '',
+          dateOfBirth: raw.dateOfBirth || '',
+          ageGroup: raw.ageGroup === 'Child' || raw.ageGroup === 'Infant' ? raw.ageGroup : 'Adult',
+          childWithoutBed: Boolean(raw.childWithoutBed),
+          visaNumber: raw.visaNumber || '',
+          visaStatus: raw.visaStatus || '',
+          visaIssueDate: raw.visaIssueDate || '',
+          groupCode: raw.groupCode || b.groupCode || '',
+          mofaDate: raw.mofaDate || '',
+        };
+      })
+    );
+
+    const { list: pilgrims, duplicatesRemoved } = dedupePilgrims(rawPilgrims);
+
+    const computedCounts =
+      pilgrims.length > 0
+        ? countPilgrimsByAgeGroup(pilgrims)
+        : {
+            adults: Number(b.adults) || 0,
+            children: Number(b.children) || 0,
+            infants: Number(b.infants) || 0,
+            total: Number(b.totalPilgrims) || 0,
+          };
 
     return {
-      id: bookingSnap.id,
-      voucherNumber: b.voucherNumber,
-      creationDate: b.creationDate,
-      groupCode: b.groupCode,
-      bookingReference: b.bookingReference,
-      verificationId: b.verificationId,
-      adults: b.adults,
-      children: b.children,
-      infants: b.infants,
-      totalPilgrims: b.totalPilgrims,
-      arrivalDate: b.arrivalDate,
-      departureDate: b.departureDate,
-      totalNights: b.totalNights,
-      ziyarat: b.ziyarat,
-      groupHeadName: b.groupHeadName,
-      groupHeadPhone: b.groupHeadPhone,
-      remarks: b.remarks,
-      urduInstructions:
-        typeof b.urduInstructions === 'string' && b.urduInstructions.trim().length > 0
-          ? b.urduInstructions
-          : DEFAULT_URDU_INSTRUCTIONS,
-      status: b.status,
-      language: b.language,
-      departureFlight: dep,
-      returnFlight: ret,
-      accommodations,
-      transportation,
-      pilgrims,
+      duplicatesRemoved,
+      booking: {
+        id: bookingSnap.id,
+        voucherNumber: b.voucherNumber || '',
+        creationDate: b.creationDate || '',
+        groupCode: b.groupCode || '',
+        bookingReference: b.bookingReference || '',
+        verificationId: b.verificationId || '',
+        adults: computedCounts.adults,
+        children: computedCounts.children,
+        infants: computedCounts.infants,
+        totalPilgrims: computedCounts.total,
+        arrivalDate: b.arrivalDate || '',
+        departureDate: b.departureDate || '',
+        totalNights: Number(b.totalNights) || 0,
+        ziyarat: b.ziyarat || '',
+        groupHeadName: b.groupHeadName || '',
+        groupHeadPhone: b.groupHeadPhone || '',
+        groupHeadWhatsapp: b.groupHeadWhatsapp || '',
+        remarks: b.remarks || '',
+        urduInstructions:
+          typeof b.urduInstructions === 'string' && b.urduInstructions.trim().length > 0
+            ? b.urduInstructions
+            : DEFAULT_URDU_INSTRUCTIONS,
+        status: b.status || 'Confirmed',
+        language: b.language || 'en',
+        departureFlight: { ...dep, airlineName: dep.airlineName || '' },
+        returnFlight: { ...ret, airlineName: ret.airlineName || '' },
+        accommodations,
+        transportation,
+        pilgrims,
+      },
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, basePath);
   }
 }
 
+export async function fetchBookingDetail(bookingId: string): Promise<BookingFormState> {
+  const { booking } = await fetchBookingDetailWithMeta(bookingId);
+  return booking;
+}
+
 export async function saveBooking(form: BookingFormState, ownerUid: string): Promise<BookingFormState> {
   const isNew = !form.id;
   const bookingId = form.id || generateSafeId('bk');
-  const verificationId = form.verificationId && form.verificationId.length >= 16 ? form.verificationId : generateVerificationId();
+  const verificationId =
+    form.verificationId && form.verificationId.length >= 16
+      ? form.verificationId
+      : generateVerificationId();
   const basePath = `bookings/${bookingId}`;
 
+  const { list: dedupedPilgrims } = dedupePilgrims(form.pilgrims);
+
   const computedCounts =
-    form.pilgrims.length > 0
-      ? countPilgrimsByAgeGroup(form.pilgrims)
+    dedupedPilgrims.length > 0
+      ? countPilgrimsByAgeGroup(dedupedPilgrims)
       : {
           adults: Math.max(0, Math.min(500, Math.round(Number(form.adults) || 0))),
           children: Math.max(0, Math.min(500, Math.round(Number(form.children) || 0))),
@@ -252,7 +467,9 @@ export async function saveBooking(form: BookingFormState, ownerUid: string): Pro
             Math.max(0, Math.min(500, Math.round(Number(form.infants) || 0))),
         };
 
-  const totalNights = calculateNights(form.arrivalDate, form.departureDate) || Math.max(0, Math.min(365, Math.round(Number(form.totalNights) || 0)));
+  const totalNights =
+    calculateNights(form.arrivalDate, form.departureDate) ||
+    Math.max(0, Math.min(365, Math.round(Number(form.totalNights) || 0)));
 
   let voucherNumber = clampString(form.voucherNumber, FIELD_LIMITS.voucherNumber);
   const currentYear = new Date().getFullYear();
@@ -314,6 +531,7 @@ export async function saveBooking(form: BookingFormState, ownerUid: string): Pro
       ziyarat: clampString(form.ziyarat, FIELD_LIMITS.ziyarat),
       groupHeadName: clampString(form.groupHeadName, FIELD_LIMITS.groupHeadName),
       groupHeadPhone: clampString(form.groupHeadPhone, FIELD_LIMITS.groupHeadPhone),
+      groupHeadWhatsapp: clampString(form.groupHeadWhatsapp, FIELD_LIMITS.groupHeadWhatsapp),
       remarks: clampString(form.remarks, FIELD_LIMITS.remarks),
       urduInstructions: clampString(
         form.urduInstructions !== undefined ? form.urduInstructions : DEFAULT_URDU_INSTRUCTIONS,
@@ -321,7 +539,7 @@ export async function saveBooking(form: BookingFormState, ownerUid: string): Pro
       ),
       status: form.status,
       language: form.language,
-      pilgrimCount: form.pilgrims.length,
+      pilgrimCount: dedupedPilgrims.length,
       accommodationCount: form.accommodations.length,
       transportCount: form.transportation.length,
       ownerUid: existingOwnerUid,
@@ -343,21 +561,21 @@ export async function saveBooking(form: BookingFormState, ownerUid: string): Pro
         ...acc,
         id: acc.id || generateSafeId('acc'),
         order: idx,
-        nights: calculateNights(acc.checkInDate, acc.checkOutDate) || Math.max(0, Number(acc.nights) || 0),
+        nights:
+          calculateNights(acc.checkInDate, acc.checkOutDate) || Math.max(0, Number(acc.nights) || 0),
       })),
       transportation: form.transportation.map((trn, idx) => ({
         ...trn,
         id: trn.id || generateSafeId('trn'),
         order: idx,
       })),
-      pilgrims: form.pilgrims.map((p, idx) => ({
+      pilgrims: dedupedPilgrims.map((p, idx) => ({
         ...p,
         id: p.id || generateSafeId('pil'),
         order: idx,
       })),
     };
 
-    // Build queued operations so large 500-pilgrim groups cleanly respect Firestore 500-op batch limit
     type BatchOp = (batch: ReturnType<typeof writeBatch>) => void;
     const ops: BatchOp[] = [];
 
@@ -373,14 +591,20 @@ export async function saveBooking(form: BookingFormState, ownerUid: string): Pro
       );
     }
 
-    ops.push((b) => b.set(doc(db, basePath, 'flights', 'departure'), sanitizeFlight(updatedForm.departureFlight, 'departure')));
-    ops.push((b) => b.set(doc(db, basePath, 'flights', 'return'), sanitizeFlight(updatedForm.returnFlight, 'return')));
+    ops.push((b) =>
+      b.set(doc(db, basePath, 'flights', 'departure'), sanitizeFlight(updatedForm.departureFlight, 'departure'))
+    );
+    ops.push((b) =>
+      b.set(doc(db, basePath, 'flights', 'return'), sanitizeFlight(updatedForm.returnFlight, 'return'))
+    );
 
-    const verificationPayload = buildPublicVerificationPayload(updatedForm, computedCounts);
+    const verificationPayload = buildPublicVerificationPayload(updatedForm, computedCounts, bookingId);
     ops.push((b) => b.set(doc(db, 'booking_verification', verificationId), verificationPayload));
 
     const newAccSet = new Set(updatedForm.accommodations.map((a) => a.id));
-    oldAccIds.filter((id) => !newAccSet.has(id)).forEach((id) => ops.push((b) => b.delete(doc(db, basePath, 'accommodations', id))));
+    oldAccIds
+      .filter((id) => !newAccSet.has(id))
+      .forEach((id) => ops.push((b) => b.delete(doc(db, basePath, 'accommodations', id))));
     updatedForm.accommodations.forEach((acc, idx) => {
       ops.push((b) =>
         b.set(doc(db, basePath, 'accommodations', acc.id), {
@@ -397,7 +621,9 @@ export async function saveBooking(form: BookingFormState, ownerUid: string): Pro
     });
 
     const newTrnSet = new Set(updatedForm.transportation.map((t) => t.id));
-    oldTrnIds.filter((id) => !newTrnSet.has(id)).forEach((id) => ops.push((b) => b.delete(doc(db, basePath, 'transportation', id))));
+    oldTrnIds
+      .filter((id) => !newTrnSet.has(id))
+      .forEach((id) => ops.push((b) => b.delete(doc(db, basePath, 'transportation', id))));
     updatedForm.transportation.forEach((trn, idx) => {
       ops.push((b) =>
         b.set(doc(db, basePath, 'transportation', trn.id), {
@@ -410,21 +636,12 @@ export async function saveBooking(form: BookingFormState, ownerUid: string): Pro
     });
 
     const newPilSet = new Set(updatedForm.pilgrims.map((p) => p.id));
-    oldPilIds.filter((id) => !newPilSet.has(id)).forEach((id) => ops.push((b) => b.delete(doc(db, basePath, 'pilgrims', id))));
+    oldPilIds
+      .filter((id) => !newPilSet.has(id))
+      .forEach((id) => ops.push((b) => b.delete(doc(db, basePath, 'pilgrims', id))));
     updatedForm.pilgrims.forEach((p, idx) => {
       ops.push((b) =>
-        b.set(doc(db, basePath, 'pilgrims', p.id), {
-          order: idx,
-          pilgrimName: clampString(p.pilgrimName, FIELD_LIMITS.pilgrimName),
-          passportNumber: clampString(p.passportNumber, FIELD_LIMITS.passportNumber),
-          dateOfBirth: clampString(p.dateOfBirth, FIELD_LIMITS.date),
-          ageGroup: p.ageGroup === 'Child' || p.ageGroup === 'Infant' ? p.ageGroup : 'Adult',
-          childWithoutBed: Boolean(p.childWithoutBed),
-          visaNumber: clampString(p.visaNumber, FIELD_LIMITS.visaNumber),
-          visaIssueDate: clampString(p.visaIssueDate, FIELD_LIMITS.date),
-          groupCode: clampString(p.groupCode || updatedForm.groupCode, FIELD_LIMITS.groupCode),
-          mofaDate: clampString(p.mofaDate, FIELD_LIMITS.date),
-        })
+        b.set(doc(db, basePath, 'pilgrims', p.id), sanitizePilgrim(p, idx, updatedForm.groupCode))
       );
     });
 
@@ -477,57 +694,259 @@ export async function fetchPublicVerification(verificationId: string): Promise<P
   try {
     const snap = await getDoc(doc(db, 'booking_verification', verificationId));
     if (!snap.exists()) return null;
-    return snap.data() as PublicVerificationData;
+    const raw = snap.data() as Record<string, unknown>;
+    const rawPilgrims = Array.isArray(raw.pilgrims) ? (raw.pilgrims as Array<Record<string, unknown>>) : [];
+    const pilgrims: PilgrimEntry[] = rawPilgrims.map((p, idx) => ({
+      id: typeof p.id === 'string' && p.id ? p.id : `pil_${idx + 1}`,
+      order: typeof p.order === 'number' ? p.order : idx,
+      pilgrimName: String(p.pilgrimName || ''),
+      fatherName: typeof p.fatherName === 'string' ? p.fatherName : '',
+      gender: normalizeGenderValue(p.gender),
+      passportNumber: String(p.passportNumber || ''),
+      passportExpiryDate: typeof p.passportExpiryDate === 'string' ? p.passportExpiryDate : '',
+      nationality: typeof p.nationality === 'string' ? p.nationality : '',
+      dateOfBirth: String(p.dateOfBirth || ''),
+      ageGroup: p.ageGroup === 'Child' || p.ageGroup === 'Infant' ? p.ageGroup : 'Adult',
+      childWithoutBed: Boolean(p.childWithoutBed),
+      visaNumber: String(p.visaNumber || ''),
+      visaStatus: typeof p.visaStatus === 'string' ? p.visaStatus : '',
+      visaIssueDate: String(p.visaIssueDate || ''),
+      groupCode: String(p.groupCode || raw.groupCode || ''),
+      mofaDate: String(p.mofaDate || ''),
+    }));
+
+    return {
+      bookingId: typeof raw.bookingId === 'string' ? raw.bookingId : undefined,
+      voucherNumber: String(raw.voucherNumber || ''),
+      agencyName: String(raw.agencyName || AGENCY_INFO.name),
+      creationDate: String(raw.creationDate || ''),
+      groupHeadName: String(raw.groupHeadName || ''),
+      groupHeadPhone: typeof raw.groupHeadPhone === 'string' ? raw.groupHeadPhone : '',
+      groupHeadWhatsapp: typeof raw.groupHeadWhatsapp === 'string' ? raw.groupHeadWhatsapp : '',
+      groupCode: typeof raw.groupCode === 'string' ? raw.groupCode : '',
+      bookingReference: typeof raw.bookingReference === 'string' ? raw.bookingReference : '',
+      adults: Number(raw.adults) || 0,
+      children: Number(raw.children) || 0,
+      infants: Number(raw.infants) || 0,
+      totalPilgrims: Number(raw.totalPilgrims) || 0,
+      arrivalDate: String(raw.arrivalDate || ''),
+      departureDate: String(raw.departureDate || ''),
+      totalNights: Number(raw.totalNights) || 0,
+      ziyarat: String(raw.ziyarat || ''),
+      remarks: typeof raw.remarks === 'string' ? raw.remarks : '',
+      urduInstructions:
+        typeof raw.urduInstructions === 'string' ? raw.urduInstructions : DEFAULT_URDU_INSTRUCTIONS,
+      language: raw.language === 'ur' ? 'ur' : 'en',
+      status: (raw.status as PublicVerificationData['status']) || 'Confirmed',
+      departureFlight: (raw.departureFlight as PublicVerificationData['departureFlight']) || {
+        airlineName: '',
+        airport: '',
+        sector: '',
+        flightNumber: '',
+        departureDate: '',
+        departureTime: '',
+        arrivalDate: '',
+        arrivalTime: '',
+        pnr: '',
+      },
+      returnFlight: (raw.returnFlight as PublicVerificationData['returnFlight']) || {
+        airlineName: '',
+        airport: '',
+        sector: '',
+        flightNumber: '',
+        departureDate: '',
+        departureTime: '',
+        arrivalDate: '',
+        arrivalTime: '',
+        pnr: '',
+      },
+      accommodations: Array.isArray(raw.accommodations)
+        ? (raw.accommodations as PublicVerificationData['accommodations'])
+        : [],
+      transportation: Array.isArray(raw.transportation)
+        ? (raw.transportation as PublicVerificationData['transportation'])
+        : [],
+      pilgrims,
+      updatedAt: raw.updatedAt,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
 }
 
-export async function syncAllBookingVerifications(
-  bookings: BookingRecord[],
+/**
+ * Backward-compatible migration & sync for ALL vouchers in Firestore.
+ * - Reads every booking without excluding documents missing `updatedAt` or `order`.
+ * - Safely backfills missing `verificationId` without altering original booking data.
+ * - Deduplicates pilgrims in memory and reports counts.
+ * - Skips verification records that are already up-to-date and free of legacy PII.
+ * - Returns a complete SyncReport with processed, succeeded, skipped, failed, and error details.
+ */
+export async function syncAllVouchers(
   onProgress?: (done: number, total: number) => void
-): Promise<{ synced: number; failed: number }> {
-  let synced = 0;
-  let failed = 0;
+): Promise<SyncReport> {
+  const bookings = await fetchAllBookings();
   const total = bookings.length;
+  let succeeded = 0;
+  let skipped = 0;
+  let failed = 0;
+  let backfilledVerificationIds = 0;
+  let duplicatesRemoved = 0;
+  const errors: SyncErrorItem[] = [];
 
   for (let i = 0; i < total; i += 1) {
     const rec = bookings[i];
     try {
-      const detail = await fetchBookingDetail(rec.id);
-      if (!detail.verificationId || detail.verificationId.length < 16) {
-        failed += 1;
-      } else {
-        const counts =
-          detail.pilgrims.length > 0
-            ? countPilgrimsByAgeGroup(detail.pilgrims)
-            : {
-                adults: Math.max(0, Math.min(500, Math.round(Number(detail.adults) || 0))),
-                children: Math.max(0, Math.min(500, Math.round(Number(detail.children) || 0))),
-                infants: Math.max(0, Math.min(500, Math.round(Number(detail.infants) || 0))),
-                total: Math.max(
-                  0,
-                  Math.min(
-                    1500,
-                    Math.round(Number(detail.adults) || 0) +
-                      Math.round(Number(detail.children) || 0) +
-                      Math.round(Number(detail.infants) || 0)
-                  )
-                ),
-              };
-        const payload = buildPublicVerificationPayload(detail, counts);
-        await setDoc(doc(db, 'booking_verification', detail.verificationId), payload);
-        synced += 1;
+      const { booking: detail, duplicatesRemoved: dupes } = await fetchBookingDetailWithMeta(rec.id);
+      duplicatesRemoved += dupes;
+
+      let verificationId = detail.verificationId;
+      let backfilledThisOne = false;
+      if (!verificationId || verificationId.length < 16 || !/^[a-zA-Z0-9_-]{16,128}$/.test(verificationId)) {
+        verificationId = generateVerificationId();
+        // Safe targeted backfill: ONLY updates verificationId without altering any original field
+        await updateDoc(doc(db, 'bookings', rec.id), { verificationId });
+        backfilledVerificationIds += 1;
+        backfilledThisOne = true;
       }
+
+      const counts =
+        detail.pilgrims.length > 0
+          ? countPilgrimsByAgeGroup(detail.pilgrims)
+          : {
+              adults: Math.max(0, Math.min(500, Math.round(Number(detail.adults) || 0))),
+              children: Math.max(0, Math.min(500, Math.round(Number(detail.children) || 0))),
+              infants: Math.max(0, Math.min(500, Math.round(Number(detail.infants) || 0))),
+              total: Math.max(
+                0,
+                Math.min(
+                  1500,
+                  Math.round(Number(detail.adults) || 0) +
+                    Math.round(Number(detail.children) || 0) +
+                    Math.round(Number(detail.infants) || 0)
+                )
+              ),
+            };
+
+      const verifyRef = doc(db, 'booking_verification', verificationId);
+      const existingVerifySnap = await getDoc(verifyRef);
+
+      if (!backfilledThisOne && existingVerifySnap.exists()) {
+        const cur = existingVerifySnap.data() as Record<string, unknown>;
+        const curPilgrims = Array.isArray(cur.pilgrims) ? cur.pilgrims : null;
+        const alreadySynced =
+          curPilgrims !== null &&
+          curPilgrims.length === detail.pilgrims.slice(0, 500).length &&
+          cur.bookingId === rec.id &&
+          cur.voucherNumber === detail.voucherNumber &&
+          cur.groupCode === detail.groupCode &&
+          cur.bookingReference === detail.bookingReference &&
+          cur.groupHeadPhone === (detail.groupHeadPhone || '') &&
+          cur.groupHeadWhatsapp === (detail.groupHeadWhatsapp || '') &&
+          cur.remarks === (detail.remarks || '') &&
+          cur.language === (detail.language || 'en') &&
+          typeof cur.urduInstructions === 'string' &&
+          Number(cur.totalPilgrims) === counts.total &&
+          Number(cur.adults) === counts.adults &&
+          Number(cur.children) === counts.children &&
+          Number(cur.infants) === counts.infants &&
+          cur.status === detail.status &&
+          cur.groupHeadName === (detail.groupHeadName || 'Group Head') &&
+          Array.isArray(cur.accommodations) &&
+          cur.accommodations.length === detail.accommodations.slice(0, 25).length;
+
+        if (alreadySynced) {
+          skipped += 1;
+          onProgress?.(i + 1, total);
+          continue;
+        }
+      }
+
+      const payload = buildPublicVerificationPayload(
+        { ...detail, verificationId },
+        counts,
+        rec.id
+      );
+      await setDoc(verifyRef, payload);
+      succeeded += 1;
     } catch (error) {
-      console.error(`Failed to sync verification for ${rec.voucherNumber}:`, error);
       failed += 1;
+      errors.push({
+        bookingId: rec.id,
+        voucherNumber: rec.voucherNumber || '—',
+        reason: error instanceof Error ? error.message : String(error),
+      });
     } finally {
       onProgress?.(i + 1, total);
     }
   }
 
-  return { synced, failed };
+  return {
+    processed: total,
+    succeeded,
+    skipped,
+    failed,
+    backfilledVerificationIds,
+    duplicatesRemoved,
+    errors,
+    completedAt: new Date().toISOString(),
+  };
+}
+
+export async function logVerificationAccess(params: {
+  verificationId: string;
+  bookingId: string;
+  voucherNumber: string;
+  groupHeadName: string;
+  action: VerificationAccessAction;
+  user: User;
+  role: StaffRole;
+  passengerCount: number;
+}): Promise<void> {
+  const logId = generateSafeId('log');
+  try {
+    await setDoc(doc(db, 'verification_access_logs', logId), {
+      verificationId: clampString(params.verificationId, 128),
+      bookingId: clampString(params.bookingId, 128),
+      voucherNumber: clampString(params.voucherNumber, 32) || 'UNKNOWN',
+      groupHeadName: clampString(params.groupHeadName, 160),
+      action: params.action,
+      staffUid: params.user.uid,
+      staffEmail: clampString(params.user.email || '', 200),
+      staffRole: params.role,
+      passengerCount: Math.max(0, Math.min(1500, Math.round(params.passengerCount || 0))),
+      accessedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('Could not record verification access log:', err);
+  }
+}
+
+export async function fetchVerificationAccessLogs(maxRows = 200): Promise<VerificationAccessLog[]> {
+  const path = 'verification_access_logs';
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(maxRows)));
+    const logs: VerificationAccessLog[] = snap.docs.map((d) => {
+      const raw = d.data() as Partial<VerificationAccessLog>;
+      return {
+        id: d.id,
+        verificationId: raw.verificationId || '',
+        bookingId: raw.bookingId || '',
+        voucherNumber: raw.voucherNumber || '',
+        groupHeadName: raw.groupHeadName || '',
+        action: raw.action || 'view_full',
+        staffUid: raw.staffUid || '',
+        staffEmail: raw.staffEmail || '',
+        staffRole: raw.staffRole || 'staff',
+        passengerCount: Number(raw.passengerCount) || 0,
+        accessedAt: raw.accessedAt,
+      };
+    });
+    logs.sort((a, b) => timestampToMs(b.accessedAt) - timestampToMs(a.accessedAt));
+    return logs;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
 }
 
 const SAMPLE_PILGRIMS: Array<Omit<PilgrimEntry, 'id' | 'order'>> = [
@@ -569,6 +988,7 @@ export async function ensureSampleBookingSeeded(ownerUid: string): Promise<void>
       ziyarat: 'Included (Makkah & Madinah)',
       groupHeadName: 'Muhammad Tariq Khattak',
       groupHeadPhone: '+92 333 9841205',
+      groupHeadWhatsapp: '+92 333 9841205',
       remarks:
         'Please report at Islamabad International Airport 4 hours before scheduled departure. Zamzam 5L bottles included upon return subject to airline allowance. For Makkah/Madinah coordination contact Managing Director Nadeem Khan on +966 51 014 0334.',
       urduInstructions: DEFAULT_URDU_INSTRUCTIONS,
@@ -577,6 +997,7 @@ export async function ensureSampleBookingSeeded(ownerUid: string): Promise<void>
       departureFlight: {
         id: 'departure',
         direction: 'departure',
+        airlineName: 'Saudia Airlines',
         airport: 'Islamabad Intl (ISB)',
         sector: 'ISB → JED',
         flightNumber: 'SV 723',
@@ -589,6 +1010,7 @@ export async function ensureSampleBookingSeeded(ownerUid: string): Promise<void>
       returnFlight: {
         id: 'return',
         direction: 'return',
+        airlineName: 'Saudia Airlines',
         airport: 'King Abdulaziz Intl (JED)',
         sector: 'JED → ISB',
         flightNumber: 'SV 722',
@@ -646,7 +1068,6 @@ export async function ensureSampleBookingSeeded(ownerUid: string): Promise<void>
     };
     await saveBooking(sampleForm, ownerUid);
   } catch (error) {
-    // Non-fatal if counter already exists or concurrent seed occurred
     console.warn('Sample booking seed check skipped:', error);
   }
 }

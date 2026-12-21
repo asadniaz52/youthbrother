@@ -1,12 +1,16 @@
 export type AppLanguage = 'en' | 'ur';
 export type BookingStatus = 'Confirmed' | 'Pending' | 'Cancelled';
 export type AgeGroup = 'Adult' | 'Child' | 'Infant';
+export type PassengerGender = 'Male' | 'Female' | 'Other' | '';
 export type HotelCity = 'Makkah' | 'Madinah';
 export type FlightDirection = 'departure' | 'return';
+export type StaffRole = 'admin' | 'staff';
+export type VerificationAccessAction = 'view_full' | 'export_pdf' | 'print';
 
 export interface FlightData {
   id: string;
   direction: FlightDirection;
+  airlineName?: string;
   airport: string;
   sector: string;
   flightNumber: string;
@@ -41,11 +45,16 @@ export interface PilgrimEntry {
   id: string;
   order: number;
   pilgrimName: string;
+  fatherName?: string;
+  gender?: PassengerGender;
   passportNumber: string;
+  passportExpiryDate?: string;
+  nationality?: string;
   dateOfBirth: string;
   ageGroup: AgeGroup;
   childWithoutBed: boolean;
   visaNumber: string;
+  visaStatus?: string;
   visaIssueDate: string;
   groupCode: string;
   mofaDate: string;
@@ -68,6 +77,7 @@ export interface BookingRecord {
   ziyarat: string;
   groupHeadName: string;
   groupHeadPhone: string;
+  groupHeadWhatsapp?: string;
   remarks: string;
   urduInstructions?: string;
   status: BookingStatus;
@@ -97,6 +107,7 @@ export interface BookingFormState {
   ziyarat: string;
   groupHeadName: string;
   groupHeadPhone: string;
+  groupHeadWhatsapp?: string;
   remarks: string;
   urduInstructions: string;
   status: BookingStatus;
@@ -109,6 +120,7 @@ export interface BookingFormState {
 }
 
 export interface FlightSummary {
+  airlineName?: string;
   airport: string;
   sector: string;
   flightNumber: string;
@@ -119,22 +131,14 @@ export interface FlightSummary {
   pnr: string;
 }
 
-export interface PublicVerificationPilgrim {
-  order: number;
-  pilgrimName: string;
-  passportMasked: string;
-  visaMasked: string;
-  ageGroup: AgeGroup;
-  childWithoutBed: boolean;
-  groupCode: string;
-}
-
 export interface PublicVerificationData {
+  bookingId?: string;
   voucherNumber: string;
   agencyName: string;
   creationDate: string;
   groupHeadName: string;
   groupHeadPhone?: string;
+  groupHeadWhatsapp?: string;
   groupCode?: string;
   bookingReference?: string;
   adults: number;
@@ -145,6 +149,9 @@ export interface PublicVerificationData {
   departureDate: string;
   totalNights: number;
   ziyarat: string;
+  remarks?: string;
+  urduInstructions?: string;
+  language?: AppLanguage;
   status: BookingStatus;
   departureFlight: FlightSummary;
   returnFlight: FlightSummary;
@@ -162,8 +169,39 @@ export interface PublicVerificationData {
     route: string;
     transportType: string;
   }>;
-  pilgrims?: PublicVerificationPilgrim[];
+  pilgrims?: PilgrimEntry[];
   updatedAt?: unknown;
 }
 
-export type AppView = 'dashboard' | 'vouchers' | 'form' | 'preview';
+export interface SyncErrorItem {
+  bookingId: string;
+  voucherNumber: string;
+  reason: string;
+}
+
+export interface SyncReport {
+  processed: number;
+  succeeded: number;
+  skipped: number;
+  failed: number;
+  backfilledVerificationIds: number;
+  duplicatesRemoved: number;
+  errors: SyncErrorItem[];
+  completedAt: string;
+}
+
+export interface VerificationAccessLog {
+  id: string;
+  verificationId: string;
+  bookingId: string;
+  voucherNumber: string;
+  groupHeadName: string;
+  action: VerificationAccessAction;
+  staffUid: string;
+  staffEmail: string;
+  staffRole: StaffRole;
+  passengerCount: number;
+  accessedAt?: unknown;
+}
+
+export type AppView = 'dashboard' | 'vouchers' | 'form' | 'preview' | 'logs';

@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { AgeGroup, PilgrimEntry } from '../types/booking';
+import { AgeGroup, PassengerGender, PilgrimEntry } from '../types/booking';
 import { clampString, generateSafeId } from './utils';
 import { FIELD_LIMITS } from '../constants/agency';
 
@@ -38,6 +38,14 @@ function normalizeAgeGroup(raw: unknown): AgeGroup {
   return 'Adult';
 }
 
+function normalizeGender(raw: unknown): PassengerGender {
+  const s = String(raw ?? '').toLowerCase().trim();
+  if (s === 'm' || s === 'male' || s.startsWith('mal')) return 'Male';
+  if (s === 'f' || s === 'female' || s.startsWith('fem')) return 'Female';
+  if (s === 'o' || s === 'other') return 'Other';
+  return '';
+}
+
 function normalizeBool(raw: unknown): boolean {
   const s = String(raw ?? '').toLowerCase().trim();
   return s === 'yes' || s === 'y' || s === 'true' || s === '1' || s === 'cnb' || s.includes('without');
@@ -73,22 +81,38 @@ export async function parsePilgrimsExcel(file: File, defaultGroupCode = ''): Pro
     if (!name) return;
 
     const ageRaw = findField(row, ['agegroup', 'paxtype', 'type', 'category', 'age']);
-    const cnbRaw = findField(row, ['childwithoutbed', 'withoutbed', 'cnb', 'nobed']);
+    const cnbRaw = findField(row, ['childwithoutbed', 'withoutbed', 'bedstatus', 'cnb', 'nobed']);
 
     parsed.push({
       id: generateSafeId('pil'),
       order: parsed.length,
       pilgrimName: name,
+      fatherName: clampString(
+        findField(row, ['fathername', 'fathersname', 'fname', 'guardian', 'husbandname']),
+        FIELD_LIMITS.fatherName
+      ),
+      gender: normalizeGender(findField(row, ['gender', 'sex'])),
       passportNumber: clampString(
         findField(row, ['passportnumber', 'passportno', 'passport', 'ppno']),
         FIELD_LIMITS.passportNumber
       ).toUpperCase(),
+      passportExpiryDate: parseExcelDate(
+        findField(row, ['passportexpirydate', 'passportexpiry', 'expirydate', 'ppexpiry', 'doe'])
+      ),
+      nationality: clampString(
+        findField(row, ['nationality', 'country', 'citizen']),
+        FIELD_LIMITS.nationality
+      ),
       dateOfBirth: parseExcelDate(findField(row, ['dateofbirth', 'dob', 'birthdate'])),
       ageGroup: normalizeAgeGroup(ageRaw),
       childWithoutBed: normalizeBool(cnbRaw) || String(ageRaw ?? '').toLowerCase().includes('cnb'),
       visaNumber: clampString(
         findField(row, ['visanumber', 'visano', 'visa']),
         FIELD_LIMITS.visaNumber
+      ),
+      visaStatus: clampString(
+        findField(row, ['visastatus', 'vstatus']),
+        FIELD_LIMITS.visaStatus
       ),
       visaIssueDate: parseExcelDate(findField(row, ['visaissuedate', 'visaissue', 'issuedate'])),
       groupCode: clampString(
@@ -109,22 +133,32 @@ export function downloadPilgrimTemplate(defaultGroupCode = 'YB-UMR-2026'): void 
   const sampleRows = [
     {
       'Pilgrim Name': 'Muhammad Ali Khan',
+      'Father Name': 'Tariq Khan',
+      Gender: 'Male',
       'Passport Number': 'AB1234567',
+      'Passport Expiry Date': '2032-05-14',
+      Nationality: 'Pakistani',
       'Date of Birth': '1985-06-15',
       'Age Group': 'Adult',
       'Child Without Bed': 'No',
       'Visa Number': 'E601234567',
+      'Visa Status': 'Issued',
       'Visa Issue Date': '2026-12-01',
       'Group Code': defaultGroupCode,
       'MOFA Date': '2026-11-29',
     },
     {
       'Pilgrim Name': 'Ayesha Ali',
+      'Father Name': 'Muhammad Ali Khan',
+      Gender: 'Female',
       'Passport Number': 'AB1234568',
+      'Passport Expiry Date': '2031-03-19',
+      Nationality: 'Pakistani',
       'Date of Birth': '2018-04-20',
       'Age Group': 'Child',
       'Child Without Bed': 'Yes',
       'Visa Number': 'E601234568',
+      'Visa Status': 'Issued',
       'Visa Issue Date': '2026-12-01',
       'Group Code': defaultGroupCode,
       'MOFA Date': '2026-11-29',
@@ -133,11 +167,16 @@ export function downloadPilgrimTemplate(defaultGroupCode = 'YB-UMR-2026'): void 
   const sheet = XLSX.utils.json_to_sheet(sampleRows);
   sheet['!cols'] = [
     { wch: 24 },
+    { wch: 20 },
+    { wch: 10 },
     { wch: 16 },
+    { wch: 18 },
+    { wch: 14 },
     { wch: 14 },
     { wch: 12 },
     { wch: 18 },
     { wch: 16 },
+    { wch: 14 },
     { wch: 16 },
     { wch: 16 },
     { wch: 14 },

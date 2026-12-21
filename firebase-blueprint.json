@@ -11,6 +11,18 @@
       },
       "required": ["email", "role"]
     },
+    "StaffUser": {
+      "title": "StaffUser",
+      "description": "Authorized airport/verification staff allowlist document (server/console managed).",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["staff"] },
+        "name": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role"]
+    },
     "AppCounter": {
       "title": "AppCounter",
       "description": "Yearly voucher number sequence counter and one-time sample seed flag.",
@@ -51,6 +63,7 @@
         "ziyarat": { "type": "string", "maxLength": 120 },
         "groupHeadName": { "type": "string", "maxLength": 160 },
         "groupHeadPhone": { "type": "string", "maxLength": 60 },
+        "groupHeadWhatsapp": { "type": "string", "maxLength": 60 },
         "remarks": { "type": "string", "maxLength": 3000 },
         "urduInstructions": { "type": "string", "maxLength": 4000 },
         "status": { "type": "string", "enum": ["Confirmed", "Pending", "Cancelled"] },
@@ -95,6 +108,7 @@
       "type": "object",
       "properties": {
         "direction": { "type": "string", "enum": ["departure", "return"] },
+        "airlineName": { "type": "string", "maxLength": 100 },
         "airport": { "type": "string", "maxLength": 120 },
         "sector": { "type": "string", "maxLength": 80 },
         "flightNumber": { "type": "string", "maxLength": 40 },
@@ -160,11 +174,16 @@
       "properties": {
         "order": { "type": "number" },
         "pilgrimName": { "type": "string", "maxLength": 160 },
+        "fatherName": { "type": "string", "maxLength": 160 },
+        "gender": { "type": "string", "enum": ["", "Male", "Female", "Other"] },
         "passportNumber": { "type": "string", "maxLength": 40 },
+        "passportExpiryDate": { "type": "string", "maxLength": 20 },
+        "nationality": { "type": "string", "maxLength": 80 },
         "dateOfBirth": { "type": "string", "maxLength": 20 },
         "ageGroup": { "type": "string", "enum": ["Adult", "Child", "Infant"] },
         "childWithoutBed": { "type": "boolean" },
         "visaNumber": { "type": "string", "maxLength": 60 },
+        "visaStatus": { "type": "string", "maxLength": 60 },
         "visaIssueDate": { "type": "string", "maxLength": 20 },
         "groupCode": { "type": "string", "maxLength": 64 },
         "mofaDate": { "type": "string", "maxLength": 20 }
@@ -184,9 +203,10 @@
     },
     "BookingVerification": {
       "title": "BookingVerification",
-      "description": "Publicly readable booking verification summary linked to an unpredictable QR ID. Includes group head contact, group code, booking reference, and masked passenger list (passport/visa masked; DOBs and MOFA dates strictly excluded).",
+      "description": "Full voucher snapshot accessible without login ONLY via exact unpredictable QR verification ID (no list/enumeration allowed). Travel agent/admin only for writes.",
       "type": "object",
       "properties": {
+        "bookingId": { "type": "string", "maxLength": 128 },
         "voucherNumber": {
           "type": "string",
           "maxLength": 32,
@@ -196,6 +216,7 @@
         "creationDate": { "type": "string", "maxLength": 20 },
         "groupHeadName": { "type": "string", "maxLength": 160 },
         "groupHeadPhone": { "type": "string", "maxLength": 60 },
+        "groupHeadWhatsapp": { "type": "string", "maxLength": 60 },
         "groupCode": { "type": "string", "maxLength": 64 },
         "bookingReference": { "type": "string", "maxLength": 80 },
         "adults": { "type": "number" },
@@ -206,6 +227,9 @@
         "departureDate": { "type": "string", "maxLength": 20 },
         "totalNights": { "type": "number" },
         "ziyarat": { "type": "string", "maxLength": 120 },
+        "remarks": { "type": "string", "maxLength": 3000 },
+        "urduInstructions": { "type": "string", "maxLength": 4000 },
+        "language": { "type": "string", "enum": ["en", "ur"] },
         "status": { "type": "string", "enum": ["Confirmed", "Pending", "Cancelled"] },
         "departureFlight": { "type": "object" },
         "returnFlight": { "type": "object" },
@@ -234,6 +258,35 @@
         "transportation",
         "updatedAt"
       ]
+    },
+    "VerificationAccessLog": {
+      "title": "VerificationAccessLog",
+      "description": "Immutable audit log recording every authenticated staff/admin view, PDF export, or print of full passenger verification data.",
+      "type": "object",
+      "properties": {
+        "verificationId": { "type": "string", "maxLength": 128 },
+        "bookingId": { "type": "string", "maxLength": 128 },
+        "voucherNumber": { "type": "string", "maxLength": 32 },
+        "groupHeadName": { "type": "string", "maxLength": 160 },
+        "action": { "type": "string", "enum": ["view_full", "export_pdf", "print"] },
+        "staffUid": { "type": "string", "maxLength": 128 },
+        "staffEmail": { "type": "string", "maxLength": 200 },
+        "staffRole": { "type": "string", "enum": ["admin", "staff"] },
+        "passengerCount": { "type": "number" },
+        "accessedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "verificationId",
+        "bookingId",
+        "voucherNumber",
+        "groupHeadName",
+        "action",
+        "staffUid",
+        "staffEmail",
+        "staffRole",
+        "passengerCount",
+        "accessedAt"
+      ]
     }
   },
   "firestore": {
@@ -241,33 +294,41 @@
       "schema": { "$ref": "#/entities/AdminUser" },
       "description": "Read-only admin allowlist."
     },
+    "/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffUser" },
+      "description": "Read-only authorized airport/verification staff allowlist."
+    },
     "/app_meta/{counterId}": {
       "schema": { "$ref": "#/entities/AppCounter" },
       "description": "Voucher numbering counter and seed flag."
     },
     "/bookings/{bookingId}": {
       "schema": { "$ref": "#/entities/Booking" },
-      "description": "Core private booking records (admin-only)."
+      "description": "Core private booking records (travel agent/admin only)."
     },
     "/bookings/{bookingId}/flights/{flightId}": {
       "schema": { "$ref": "#/entities/Flight" },
-      "description": "Flight legs for a booking (admin-only)."
+      "description": "Flight legs for a booking (travel agent/admin only)."
     },
     "/bookings/{bookingId}/accommodations/{accId}": {
       "schema": { "$ref": "#/entities/Accommodation" },
-      "description": "Hotel accommodations for a booking (admin-only)."
+      "description": "Hotel accommodations for a booking (travel agent/admin only)."
     },
     "/bookings/{bookingId}/transportation/{transId}": {
       "schema": { "$ref": "#/entities/Transportation" },
-      "description": "Transport entries for a booking (admin-only)."
+      "description": "Transport entries for a booking (travel agent/admin only)."
     },
     "/bookings/{bookingId}/pilgrims/{pilgrimId}": {
       "schema": { "$ref": "#/entities/Pilgrim" },
-      "description": "Sensitive mutamer/pilgrim PII records (admin-only)."
+      "description": "Mutamer/pilgrim records (travel agent/admin only)."
     },
     "/booking_verification/{verificationId}": {
       "schema": { "$ref": "#/entities/BookingVerification" },
-      "description": "Public QR verification summary (single-doc get only, list denied, masked passport/visa and no DOB/MOFA)."
+      "description": "Full voucher snapshot accessible without login via exact unpredictable QR ID (single-doc get only, list denied, admin write only)."
+    },
+    "/verification_access_logs/{logId}": {
+      "schema": { "$ref": "#/entities/VerificationAccessLog" },
+      "description": "Immutable access audit logs (admin/staff create own entry, admin read only)."
     }
   }
 }

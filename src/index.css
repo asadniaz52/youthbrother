@@ -174,4 +174,67 @@
   .voucher-a4-page thead {
     display: table-header-group;
   }
+
+  .manifest-a4-page {
+    width: 297mm !important;
+    min-height: 210mm !important;
+    height: 210mm !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+    border: none !important;
+    page-break-after: always;
+    break-after: page;
+  }
+
+  .manifest-a4-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+}
+
+/* Compact A4 Landscape Airport Manifest Sheet (pure hex for html2canvas) */
+.manifest-a4-page {
+  width: 1123px;
+  min-height: 794px;
+  height: 794px;
+  background-color: #ffffff;
+  color: #0f172a;
+  box-sizing: border-box;
+  padding: 18px 24px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-family: "Segoe UI", "DM Sans", Arial, "Noto Sans Arabic", sans-serif;
+  font-size: 8.5px;
+  line-height: 1.3;
+  position: relative;
+  overflow: hidden;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.manifest-a4-page table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+  border-top: 1px solid #1e293b;
+  border-left: 1px solid #1e293b;
+}
+
+.manifest-a4-page th,
+.manifest-a4-page td {
+  border-right: 1px solid #1e293b;
+  border-bottom: 1px solid #1e293b;
+  padding: 3px 4px 4px 4px;
+  vertical-align: middle;
+  box-sizing: border-box;
+  line-height: 1.25;
+}
+
+.manifest-a4-page th {
+  background-color: #065f46;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 7.5px;
+  letter-spacing: 0.01em;
 }

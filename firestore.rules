@@ -38,6 +38,14 @@ service cloud.firestore {
         );
     }
 
+    function isStaff() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true && (
+          isAdmin() ||
+          exists(/databases/$(database)/documents/staff/$(request.auth.uid))
+        );
+    }
+
     function isStrLen(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
@@ -71,7 +79,7 @@ service cloud.firestore {
           'voucherNumber', 'creationDate', 'groupCode', 'bookingReference',
           'verificationId', 'adults', 'children', 'infants', 'totalPilgrims',
           'arrivalDate', 'departureDate', 'totalNights', 'ziyarat',
-          'groupHeadName', 'groupHeadPhone', 'remarks', 'urduInstructions',
+          'groupHeadName', 'groupHeadPhone', 'groupHeadWhatsapp', 'remarks', 'urduInstructions',
           'status', 'language',
           'pilgrimCount', 'accommodationCount', 'transportCount',
           'ownerUid', 'createdAt', 'updatedAt'
@@ -93,6 +101,7 @@ service cloud.firestore {
         isStrLen(data.ziyarat, 0, 120) &&
         isStrLen(data.groupHeadName, 1, 160) &&
         isStrLen(data.groupHeadPhone, 0, 60) &&
+        (!('groupHeadWhatsapp' in data) || isStrLen(data.groupHeadWhatsapp, 0, 60)) &&
         isStrLen(data.remarks, 0, 3000) &&
         (!('urduInstructions' in data) || isStrLen(data.urduInstructions, 0, 4000)) &&
         (data.status == 'Confirmed' || data.status == 'Pending' || data.status == 'Cancelled') &&
@@ -111,10 +120,11 @@ service cloud.firestore {
           'departureDate', 'departureTime', 'arrivalDate', 'arrivalTime', 'pnr'
         ]) &&
         data.keys().hasOnly([
-          'direction', 'airport', 'sector', 'flightNumber',
+          'direction', 'airlineName', 'airport', 'sector', 'flightNumber',
           'departureDate', 'departureTime', 'arrivalDate', 'arrivalTime', 'pnr'
         ]) &&
         (data.direction == 'departure' || data.direction == 'return') &&
+        (!('airlineName' in data) || isStrLen(data.airlineName, 0, 100)) &&
         isStrLen(data.airport, 0, 120) &&
         isStrLen(data.sector, 0, 80) &&
         isStrLen(data.flightNumber, 0, 40) &&
@@ -160,17 +170,24 @@ service cloud.firestore {
           'groupCode', 'mofaDate'
         ]) &&
         data.keys().hasOnly([
-          'order', 'pilgrimName', 'passportNumber', 'dateOfBirth',
-          'ageGroup', 'childWithoutBed', 'visaNumber', 'visaIssueDate',
+          'order', 'pilgrimName', 'fatherName', 'gender',
+          'passportNumber', 'passportExpiryDate', 'nationality',
+          'dateOfBirth', 'ageGroup', 'childWithoutBed',
+          'visaNumber', 'visaStatus', 'visaIssueDate',
           'groupCode', 'mofaDate'
         ]) &&
         isNumRange(data.order, 0, 500) &&
         isStrLen(data.pilgrimName, 1, 160) &&
+        (!('fatherName' in data) || isStrLen(data.fatherName, 0, 160)) &&
+        (!('gender' in data) || (data.gender == '' || data.gender == 'Male' || data.gender == 'Female' || data.gender == 'Other')) &&
         isStrLen(data.passportNumber, 0, 40) &&
+        (!('passportExpiryDate' in data) || isStrLen(data.passportExpiryDate, 0, 20)) &&
+        (!('nationality' in data) || isStrLen(data.nationality, 0, 80)) &&
         isStrLen(data.dateOfBirth, 0, 20) &&
         (data.ageGroup == 'Adult' || data.ageGroup == 'Child' || data.ageGroup == 'Infant') &&
         data.childWithoutBed is bool &&
         isStrLen(data.visaNumber, 0, 60) &&
+        (!('visaStatus' in data) || isStrLen(data.visaStatus, 0, 60)) &&
         isStrLen(data.visaIssueDate, 0, 20) &&
         isStrLen(data.groupCode, 0, 64) &&
         isStrLen(data.mofaDate, 0, 20);
@@ -179,9 +196,10 @@ service cloud.firestore {
     function isValidFlightSummary(flight) {
       return flight is map &&
         flight.keys().hasOnly([
-          'airport', 'sector', 'flightNumber', 'departureDate',
+          'airlineName', 'airport', 'sector', 'flightNumber', 'departureDate',
           'departureTime', 'arrivalDate', 'arrivalTime', 'pnr'
         ]) &&
+        (!('airlineName' in flight) || isStrLen(flight.airlineName, 0, 100)) &&
         isStrLen(flight.airport, 0, 120) &&
         isStrLen(flight.sector, 0, 80) &&
         isStrLen(flight.flightNumber, 0, 40) &&
@@ -190,25 +208,6 @@ service cloud.firestore {
         isStrLen(flight.arrivalDate, 0, 20) &&
         isStrLen(flight.arrivalTime, 0, 20) &&
         isStrLen(flight.pnr, 0, 40);
-    }
-
-    function isValidVerificationPilgrim(p) {
-      return p is map &&
-        p.keys().hasAll([
-          'order', 'pilgrimName', 'passportMasked', 'visaMasked',
-          'ageGroup', 'childWithoutBed', 'groupCode'
-        ]) &&
-        p.keys().hasOnly([
-          'order', 'pilgrimName', 'passportMasked', 'visaMasked',
-          'ageGroup', 'childWithoutBed', 'groupCode'
-        ]) &&
-        isNumRange(p.order, 0, 500) &&
-        isStrLen(p.pilgrimName, 1, 160) &&
-        isStrLen(p.passportMasked, 0, 40) &&
-        isStrLen(p.visaMasked, 0, 60) &&
-        (p.ageGroup == 'Adult' || p.ageGroup == 'Child' || p.ageGroup == 'Infant') &&
-        p.childWithoutBed is bool &&
-        isStrLen(p.groupCode, 0, 64);
     }
 
     function isValidVerification(data) {
@@ -220,19 +219,23 @@ service cloud.firestore {
           'accommodations', 'transportation', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'voucherNumber', 'agencyName', 'creationDate', 'groupHeadName',
-          'groupHeadPhone', 'groupCode', 'bookingReference',
+          'bookingId', 'voucherNumber', 'agencyName', 'creationDate', 'groupHeadName',
+          'groupHeadPhone', 'groupHeadWhatsapp',
+          'groupCode', 'bookingReference',
           'adults', 'children', 'infants', 'totalPilgrims',
           'arrivalDate', 'departureDate', 'totalNights', 'ziyarat',
+          'remarks', 'urduInstructions', 'language',
           'status', 'departureFlight', 'returnFlight',
           'accommodations', 'transportation', 'pilgrims', 'updatedAt'
         ]) &&
+        (!('bookingId' in data) || isValidId(data.bookingId)) &&
         isStrLen(data.voucherNumber, 10, 32) &&
         data.voucherNumber.matches('^YB-[0-9]{4}-[0-9]{4,6}$') &&
         isStrLen(data.agencyName, 1, 120) &&
         isStrLen(data.creationDate, 0, 20) &&
         isStrLen(data.groupHeadName, 1, 160) &&
         (!('groupHeadPhone' in data) || isStrLen(data.groupHeadPhone, 0, 60)) &&
+        (!('groupHeadWhatsapp' in data) || isStrLen(data.groupHeadWhatsapp, 0, 60)) &&
         (!('groupCode' in data) || isStrLen(data.groupCode, 0, 64)) &&
         (!('bookingReference' in data) || isStrLen(data.bookingReference, 0, 80)) &&
         isNumRange(data.adults, 0, 500) &&
@@ -243,6 +246,9 @@ service cloud.firestore {
         isStrLen(data.departureDate, 0, 20) &&
         isNumRange(data.totalNights, 0, 365) &&
         isStrLen(data.ziyarat, 0, 120) &&
+        (!('remarks' in data) || isStrLen(data.remarks, 0, 3000)) &&
+        (!('urduInstructions' in data) || isStrLen(data.urduInstructions, 0, 4000)) &&
+        (!('language' in data) || (data.language == 'en' || data.language == 'ur')) &&
         (data.status == 'Confirmed' || data.status == 'Pending' || data.status == 'Cancelled') &&
         isValidFlightSummary(data.departureFlight) &&
         isValidFlightSummary(data.returnFlight) &&
@@ -252,12 +258,29 @@ service cloud.firestore {
         data.transportation is list &&
         data.transportation.size() <= 25 &&
         (data.transportation.size() == 0 || data.transportation[0] is map) &&
-        (!('pilgrims' in data) || (
-          data.pilgrims is list &&
-          data.pilgrims.size() <= 500 &&
-          (data.pilgrims.size() == 0 || isValidVerificationPilgrim(data.pilgrims[0]))
-        )) &&
+        (!('pilgrims' in data) || (data.pilgrims is list && data.pilgrims.size() <= 500 && (data.pilgrims.size() == 0 || data.pilgrims[0] is map))) &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidAccessLog(data) {
+      return data.keys().hasAll([
+          'verificationId', 'bookingId', 'voucherNumber', 'groupHeadName',
+          'action', 'staffUid', 'staffEmail', 'staffRole', 'passengerCount', 'accessedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'verificationId', 'bookingId', 'voucherNumber', 'groupHeadName',
+          'action', 'staffUid', 'staffEmail', 'staffRole', 'passengerCount', 'accessedAt'
+        ]) &&
+        isValidId(data.verificationId) &&
+        isValidId(data.bookingId) &&
+        isStrLen(data.voucherNumber, 1, 32) &&
+        isStrLen(data.groupHeadName, 0, 160) &&
+        (data.action == 'view_full' || data.action == 'export_pdf' || data.action == 'print') &&
+        isStrLen(data.staffUid, 1, 128) &&
+        isStrLen(data.staffEmail, 0, 200) &&
+        (data.staffRole == 'admin' || data.staffRole == 'staff') &&
+        isNumRange(data.passengerCount, 0, 1500) &&
+        data.accessedAt is timestamp;
     }
 
     // ------------------------------------------------------------------
@@ -267,6 +290,13 @@ service cloud.firestore {
     // Admin allowlist (managed only in Firebase Console)
     match /admins/{adminId} {
       allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
+      allow list: if false;
+      allow write: if false;
+    }
+
+    // Authorized airport/verification staff allowlist (managed only in Firebase Console)
+    match /staff/{staffId} {
+      allow get: if isSignedIn() && isValidId(staffId) && request.auth.uid == staffId;
       allow list: if false;
       allow write: if false;
     }
@@ -287,7 +317,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Private booking documents (admin only)
+    // Private booking documents (travel agent / admin only)
     match /bookings/{bookingId} {
       allow get: if isAdmin() && isValidId(bookingId);
       allow list: if isAdmin();
@@ -297,20 +327,30 @@ service cloud.firestore {
         incoming().ownerUid == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isValidBooking(incoming()) &&
-        isAdmin() &&
+      allow update: if isAdmin() &&
         isValidId(bookingId) &&
-        incoming().ownerUid == existing().ownerUid &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'voucherNumber', 'creationDate', 'groupCode', 'bookingReference',
-          'verificationId', 'adults', 'children', 'infants', 'totalPilgrims',
-          'arrivalDate', 'departureDate', 'totalNights', 'ziyarat',
-          'groupHeadName', 'groupHeadPhone', 'remarks', 'urduInstructions',
-          'status', 'language',
-          'pilgrimCount', 'accommodationCount', 'transportCount', 'updatedAt'
-        ]);
+        (
+          (
+            isValidBooking(incoming()) &&
+            incoming().ownerUid == existing().ownerUid &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'voucherNumber', 'creationDate', 'groupCode', 'bookingReference',
+              'verificationId', 'adults', 'children', 'infants', 'totalPilgrims',
+              'arrivalDate', 'departureDate', 'totalNights', 'ziyarat',
+              'groupHeadName', 'groupHeadPhone', 'groupHeadWhatsapp', 'remarks', 'urduInstructions',
+              'status', 'language',
+              'pilgrimCount', 'accommodationCount', 'transportCount', 'updatedAt'
+            ])
+          ) ||
+          (
+            // Safe legacy backfill: only sets verificationId (preserving all original fields)
+            incoming().diff(existing()).affectedKeys().hasOnly(['verificationId']) &&
+            isStrLen(incoming().verificationId, 16, 128) &&
+            incoming().verificationId.matches('^[a-zA-Z0-9_\\-]{16,128}$')
+          )
+        );
       allow delete: if isAdmin() && isValidId(bookingId);
 
       // Subcollection: flights
@@ -327,7 +367,7 @@ service cloud.firestore {
           isValidId(bookingId) &&
           isValidId(flightId) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'direction', 'airport', 'sector', 'flightNumber',
+            'direction', 'airlineName', 'airport', 'sector', 'flightNumber',
             'departureDate', 'departureTime', 'arrivalDate', 'arrivalTime', 'pnr'
           ]);
         allow delete: if isAdmin() && isValidId(bookingId) && isValidId(flightId);
@@ -372,7 +412,7 @@ service cloud.firestore {
         allow delete: if isAdmin() && isValidId(bookingId) && isValidId(transId);
       }
 
-      // Subcollection: pilgrims (sensitive PII — admin only)
+      // Subcollection: pilgrims (travel agent / admin only)
       match /pilgrims/{pilgrimId} {
         allow get: if isAdmin() && isValidId(bookingId) && isValidId(pilgrimId);
         allow list: if isAdmin() && isValidId(bookingId);
@@ -386,15 +426,17 @@ service cloud.firestore {
           isValidId(bookingId) &&
           isValidId(pilgrimId) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'order', 'pilgrimName', 'passportNumber', 'dateOfBirth',
-            'ageGroup', 'childWithoutBed', 'visaNumber', 'visaIssueDate',
+            'order', 'pilgrimName', 'fatherName', 'gender',
+            'passportNumber', 'passportExpiryDate', 'nationality',
+            'dateOfBirth', 'ageGroup', 'childWithoutBed',
+            'visaNumber', 'visaStatus', 'visaIssueDate',
             'groupCode', 'mofaDate'
           ]);
         allow delete: if isAdmin() && isValidId(bookingId) && isValidId(pilgrimId);
       }
     }
 
-    // Public QR verification summary (single-doc get by exact unpredictable ID, NO list, masked passport/visa, NO DOB/MOFA)
+    // QR verification voucher snapshot (single-doc get by exact unpredictable ID, NO list; travel agent/admin write only)
     match /booking_verification/{verificationId} {
       allow get: if isValidId(verificationId) && verificationId.size() >= 16;
       allow list: if false;
@@ -409,14 +451,28 @@ service cloud.firestore {
         verificationId.size() >= 16 &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'voucherNumber', 'agencyName', 'creationDate', 'groupHeadName',
-          'groupHeadPhone', 'groupCode', 'bookingReference',
+          'bookingId', 'voucherNumber', 'agencyName', 'creationDate', 'groupHeadName',
+          'groupHeadPhone', 'groupHeadWhatsapp',
+          'groupCode', 'bookingReference',
           'adults', 'children', 'infants', 'totalPilgrims',
           'arrivalDate', 'departureDate', 'totalNights', 'ziyarat',
+          'remarks', 'urduInstructions', 'language',
           'status', 'departureFlight', 'returnFlight',
           'accommodations', 'transportation', 'pilgrims', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(verificationId);
+    }
+
+    // Immutable audit trail for QR verification access (staff/admin create own log, admin read only)
+    match /verification_access_logs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isStaff() &&
+        isValidId(logId) &&
+        isValidAccessLog(incoming()) &&
+        incoming().staffUid == request.auth.uid &&
+        incoming().accessedAt == request.time;
+      allow update, delete: if false;
     }
   }
 }

@@ -26,8 +26,10 @@ export const FIELD_LIMITS = {
   ziyarat: 120,
   groupHeadName: 160,
   groupHeadPhone: 60,
+  groupHeadWhatsapp: 60,
   remarks: 3000,
   urduInstructions: 4000,
+  airlineName: 100,
   airport: 120,
   sector: 80,
   flightNumber: 40,
@@ -41,8 +43,13 @@ export const FIELD_LIMITS = {
   route: 200,
   transportType: 100,
   pilgrimName: 160,
+  fatherName: 160,
+  gender: 20,
   passportNumber: 40,
+  passportExpiryDate: 20,
+  nationality: 80,
   visaNumber: 60,
+  visaStatus: 60,
 } as const;
 
 export const DEFAULT_URDU_INSTRUCTIONS = [

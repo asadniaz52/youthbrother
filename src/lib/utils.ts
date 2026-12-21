@@ -62,6 +62,56 @@ export function maskIdentifier(raw: string | null | undefined): string {
   return '••';
 }
 
+export function calculateAgeFromDob(dob: string | null | undefined): number | null {
+  if (!dob) return null;
+  const clean = dob.trim();
+  const match = clean.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const d = match
+    ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+    : new Date(clean);
+  if (Number.isNaN(d.getTime())) return null;
+  const now = new Date();
+  let age = now.getFullYear() - d.getFullYear();
+  const monthDiff = now.getMonth() - d.getMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < d.getDate())) {
+    age -= 1;
+  }
+  if (age < 0 || age > 130) return null;
+  return age;
+}
+
+export function dedupePilgrims(pilgrims: PilgrimEntry[]): {
+  list: PilgrimEntry[];
+  duplicatesRemoved: number;
+} {
+  const seen = new Set<string>();
+  const list: PilgrimEntry[] = [];
+  let duplicatesRemoved = 0;
+
+  for (const p of pilgrims) {
+    const nameKey = (p.pilgrimName || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const passportKey = (p.passportNumber || '').trim().toUpperCase().replace(/\s+/g, '');
+    const dobKey = (p.dateOfBirth || '').trim();
+    const key = passportKey
+      ? `pp:${passportKey}`
+      : nameKey
+        ? `nd:${nameKey}|${dobKey}`
+        : `id:${p.id}`;
+
+    if (seen.has(key)) {
+      duplicatesRemoved += 1;
+      continue;
+    }
+    seen.add(key);
+    list.push({
+      ...p,
+      order: list.length,
+    });
+  }
+
+  return { list, duplicatesRemoved };
+}
+
 export function countPilgrimsByAgeGroup(pilgrims: PilgrimEntry[]): {
   adults: number;
   children: number;
@@ -102,6 +152,7 @@ export function createEmptyBookingForm(language: AppLanguage = 'en', nextVoucher
     ziyarat: 'Included (Makkah & Madinah)',
     groupHeadName: '',
     groupHeadPhone: '',
+    groupHeadWhatsapp: '',
     remarks: '',
     urduInstructions: DEFAULT_URDU_INSTRUCTIONS,
     status: 'Confirmed',
@@ -109,6 +160,7 @@ export function createEmptyBookingForm(language: AppLanguage = 'en', nextVoucher
     departureFlight: {
       id: 'departure',
       direction: 'departure',
+      airlineName: '',
       airport: '',
       sector: '',
       flightNumber: '',
@@ -121,6 +173,7 @@ export function createEmptyBookingForm(language: AppLanguage = 'en', nextVoucher
     returnFlight: {
       id: 'return',
       direction: 'return',
+      airlineName: '',
       airport: '',
       sector: '',
       flightNumber: '',
