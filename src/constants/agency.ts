@@ -7,6 +7,10 @@ export const AGENCY_INFO = {
   office: 'Office #23/24, Cantt Market, Bannu, KPK, Pakistan.',
   officeUr: 'آفس نمبر 23/24، کینٹ مارکیٹ، بنوں، خیبر پختونخوا، پاکستان۔',
   logoUrl: '/assets/aistudio/Colorful_Youth_Brothers_Travel_Logo_31daa767.png',
+  publicAppUrl: (
+    (import.meta.env.VITE_PUBLIC_APP_URL as string | undefined) ||
+    'https://youthbrothers.vercel.app'
+  ).replace(/\/+$/, ''),
   adminEmails: ['nadeembnp@gmail.com', 'engrasadn@gmail.com'] as const,
 } as const;
 

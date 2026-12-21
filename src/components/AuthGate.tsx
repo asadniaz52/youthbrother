@@ -32,6 +32,37 @@ export function AuthGate({
 
   const isRtl = lang === 'ur';
 
+  const currentHostname =
+    typeof window !== 'undefined' && window.location.hostname
+      ? window.location.hostname
+      : 'youthbrothers.vercel.app';
+
+  function formatAuthError(err: unknown): string {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code: unknown }).code)
+        : '';
+
+    if (code === 'auth/unauthorized-domain') {
+      return lang === 'ur'
+        ? `یہ ڈومین (${currentHostname}) فائر بیس میں مجاز نہیں ہے۔ Firebase Console → Authentication → Settings → Authorized domains میں "${currentHostname}" شامل کریں (پروجیکٹ: gen-lang-client-0283543665) اور صفحہ ریفریش کریں۔`
+        : `Domain "${currentHostname}" is not authorized in Firebase yet. Open Firebase Console (project gen-lang-client-0283543665) → Authentication → Settings → Authorized domains, click Add domain, enter "${currentHostname}", save, and refresh.`;
+    }
+    if (code === 'auth/operation-not-allowed') {
+      return lang === 'ur'
+        ? 'فائر بیس کنسول میں Email/Password لاگ ان ابھی آن نہیں ہے۔ فوری رسائی کے لیے گوگل سائن ان استعمال کریں۔'
+        : 'Email/Password sign-in is not yet enabled in Firebase Console. Use Continue with Google now, or enable Email/Password under Firebase Authentication.';
+    }
+    if (
+      code === 'auth/invalid-credential' ||
+      code === 'auth/wrong-password' ||
+      code === 'auth/user-not-found'
+    ) {
+      return lang === 'ur' ? 'ای میل یا پاس ورڈ درست نہیں ہے۔' : 'Invalid email or password.';
+    }
+    return err instanceof Error ? err.message : 'Sign-in failed.';
+  }
+
   async function handleEmailSignIn(e: React.FormEvent) {
     e.preventDefault();
     setErrorMsg(null);
@@ -43,18 +74,7 @@ export function AuthGate({
     try {
       await signInWithEmailAndPassword(auth, email.trim(), password);
     } catch (err: unknown) {
-      const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: unknown }).code) : '';
-      if (code === 'auth/operation-not-allowed') {
-        setErrorMsg(
-          lang === 'ur'
-            ? 'فائر بیس کنسول میں Email/Password لاگ ان ابھی آن نہیں ہے۔ فوری رسائی کے لیے گوگل سائن ان استعمال کریں۔'
-            : 'Email/Password sign-in is not yet enabled in Firebase Console. Use Continue with Google now, or enable Email/Password under Firebase Authentication.'
-        );
-      } else if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-        setErrorMsg(lang === 'ur' ? 'ای میل یا پاس ورڈ درست نہیں ہے۔' : 'Invalid email or password.');
-      } else {
-        setErrorMsg(err instanceof Error ? err.message : 'Sign-in failed.');
-      }
+      setErrorMsg(formatAuthError(err));
     } finally {
       setSubmitting(false);
     }
@@ -68,7 +88,7 @@ export function AuthGate({
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
       if (!msg.includes('popup-closed-by-user')) {
-        setErrorMsg(msg);
+        setErrorMsg(formatAuthError(err));
       }
     } finally {
       setSubmitting(false);

@@ -1,5 +1,5 @@
 import { AppLanguage, BookingFormState, BookingStatus, HotelCity, PilgrimEntry } from '../types/booking';
-import { DEFAULT_URDU_INSTRUCTIONS, FIELD_LIMITS } from '../constants/agency';
+import { AGENCY_INFO, DEFAULT_URDU_INSTRUCTIONS, FIELD_LIMITS } from '../constants/agency';
 
 export function todayIsoDate(): string {
   const now = new Date();
@@ -164,8 +164,7 @@ export function createEmptyBookingForm(language: AppLanguage = 'en', nextVoucher
 }
 
 export function buildVerifyUrl(verificationId: string): string {
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  return `${origin}/verify/${encodeURIComponent(verificationId)}`;
+  return `${AGENCY_INFO.publicAppUrl}/verify/${encodeURIComponent(verificationId)}`;
 }
 
 export function extractVerificationIdFromLocation(): string | null {
