@@ -187,10 +187,14 @@ export function VoucherA4Sheets({
             >
               {t(voucherLang, 'pdfVoucherTitle')}
             </div>
-            <div style={{ fontSize: '8.4px', color: '#334155', marginTop: '3px', lineHeight: 1.35 }}>
+            <div style={{ fontSize: '8px', color: '#334155', marginTop: '3px', lineHeight: 1.38 }}>
               {t(voucherLang, 'mdLabel')}: {mdDisplayName} ·{' '}
               <span dir="ltr" style={{ fontFamily: FONT_MONO, fontWeight: 600 }}>
                 {AGENCY_INFO.contact}
+              </span>{' '}
+              ·{' '}
+              <span dir="ltr" style={{ fontFamily: FONT_MONO, fontWeight: 600 }}>
+                {AGENCY_INFO.contactPk}
               </span>
             </div>
           </div>
@@ -755,8 +759,10 @@ export function VoucherA4Sheets({
                           <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700, color: '#064e3b' }}>
                             {t(voucherLang, 'contactLabel')}
                           </td>
-                          <td dir="ltr" style={{ fontFamily: FONT_MONO, fontWeight: 700 }}>
-                            {AGENCY_INFO.contact}
+                          <td dir="ltr" style={{ fontFamily: FONT_MONO, fontWeight: 700, fontSize: '8.1px' }}>
+                            {t(voucherLang, 'saudiContact')}: {AGENCY_INFO.contact}
+                            <br />
+                            {t(voucherLang, 'pakistanContact')}: {AGENCY_INFO.contactPk}
                           </td>
                           <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700, color: '#064e3b' }}>
                             {t(voucherLang, 'officeLabel')}

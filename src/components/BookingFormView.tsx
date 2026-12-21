@@ -1122,9 +1122,15 @@ export function BookingFormView({
                 {lang === 'ur' ? AGENCY_INFO.managingDirectorUr : AGENCY_INFO.managingDirector}
               </p>
               <p className="text-slate-600 text-xs">
-                <span className="font-semibold">{t(lang, 'contactLabel')}:</span>{' '}
+                <span className="font-semibold">{t(lang, 'contactLabel')} ({t(lang, 'saudiContact')}):</span>{' '}
                 <span dir="ltr" className="font-mono tabular-nums">
                   {AGENCY_INFO.contact}
+                </span>
+              </p>
+              <p className="text-slate-600 text-xs">
+                <span className="font-semibold">{t(lang, 'contactLabel')} ({t(lang, 'pakistanContact')}):</span>{' '}
+                <span dir="ltr" className="font-mono tabular-nums">
+                  {AGENCY_INFO.contactPk}
                 </span>
               </p>
               <p className="text-slate-600 text-xs leading-relaxed">

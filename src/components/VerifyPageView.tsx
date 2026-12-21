@@ -319,6 +319,10 @@ export function VerifyPageView({
         {isRtl ? AGENCY_INFO.managingDirectorUr : AGENCY_INFO.managingDirector} ·{' '}
         <span dir="ltr" className="font-mono tabular-nums">
           {AGENCY_INFO.contact}
+        </span>{' '}
+        ·{' '}
+        <span dir="ltr" className="font-mono tabular-nums">
+          {AGENCY_INFO.contactPk}
         </span>
       </footer>
     </div>

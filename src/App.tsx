@@ -487,6 +487,9 @@ function AppContent() {
             <div dir="ltr" className="font-mono tabular-nums text-slate-600">
               {AGENCY_INFO.contact}
             </div>
+            <div dir="ltr" className="font-mono tabular-nums text-slate-600">
+              {AGENCY_INFO.contactPk}
+            </div>
           </div>
           <button
             type="button"

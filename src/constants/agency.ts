@@ -4,6 +4,7 @@ export const AGENCY_INFO = {
   managingDirector: 'Nadeem Khan',
   managingDirectorUr: 'ندیم خان',
   contact: '+966 51 014 0334',
+  contactPk: '+92 335 5655552',
   office: 'Office #23/24, Cantt Market, Bannu, KPK, Pakistan.',
   officeUr: 'آفس نمبر 23/24، کینٹ مارکیٹ، بنوں، خیبر پختونخوا، پاکستان۔',
   logoUrl: '/assets/aistudio/Colorful_Youth_Brothers_Travel_Logo_31daa767.png',
