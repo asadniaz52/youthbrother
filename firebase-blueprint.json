@@ -40,6 +40,7 @@
       "description": "Core private Umrah booking voucher record accessible only to the administrator.",
       "type": "object",
       "properties": {
+        "agencyName": { "type": "string", "maxLength": 120 },
         "voucherNumber": {
           "type": "string",
           "maxLength": 32,

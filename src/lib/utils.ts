@@ -137,6 +137,7 @@ export function countPilgrimsByAgeGroup(pilgrims: PilgrimEntry[]): {
 export function createEmptyBookingForm(language: AppLanguage = 'en', nextVoucherNumber = 'YB-2026-0001'): BookingFormState {
   const today = todayIsoDate();
   return {
+    agencyName: AGENCY_INFO.name,
     voucherNumber: nextVoucherNumber,
     creationDate: today,
     groupCode: '',
@@ -266,6 +267,12 @@ export interface ValidationIssue {
 
 export function validateBookingForm(form: BookingFormState, lang: AppLanguage): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
+  if ((form.agencyName || '').length > FIELD_LIMITS.agencyName) {
+    issues.push({
+      field: 'agencyName',
+      message: lang === 'ur' ? 'ایجنسی کا نام 120 حروف سے کم ہونا چاہیے' : 'Agency Name must be under 120 characters.',
+    });
+  }
   if (!form.groupHeadName.trim()) {
     issues.push({
       field: 'groupHeadName',

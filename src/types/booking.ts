@@ -62,6 +62,7 @@ export interface PilgrimEntry {
 
 export interface BookingRecord {
   id: string;
+  agencyName?: string;
   voucherNumber: string;
   creationDate: string;
   groupCode: string;
@@ -92,6 +93,7 @@ export interface BookingRecord {
 
 export interface BookingFormState {
   id?: string;
+  agencyName?: string;
   voucherNumber: string;
   creationDate: string;
   groupCode: string;

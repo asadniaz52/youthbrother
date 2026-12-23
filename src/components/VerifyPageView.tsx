@@ -26,6 +26,7 @@ interface VerifyPageViewProps {
 function toBookingFormState(data: PublicVerificationData, verificationId: string): BookingFormState {
   return {
     id: data.bookingId,
+    agencyName: data.agencyName || AGENCY_INFO.name,
     voucherNumber: data.voucherNumber,
     creationDate: data.creationDate,
     groupCode: data.groupCode || '',
@@ -196,6 +197,14 @@ export function VerifyPageView({
     data.totalPilgrims > 0 &&
     (!data.pilgrims || data.pilgrims.length === 0);
 
+  const headerAgencyName = useMemo(() => {
+    const raw = (data?.agencyName || '').trim();
+    if (!raw || raw === AGENCY_INFO.name) {
+      return isRtl ? AGENCY_INFO.nameUr : AGENCY_INFO.name;
+    }
+    return raw;
+  }, [data?.agencyName, isRtl]);
+
   return (
     <div dir={isRtl ? 'rtl' : 'ltr'} className="min-h-screen bg-slate-100 flex flex-col">
       {/* Top verification & PDF actions bar (hidden when printing) */}
@@ -204,16 +213,14 @@ export function VerifyPageView({
           <div className="flex items-center gap-3 min-w-0">
             <img
               src={AGENCY_INFO.logoUrl}
-              alt={AGENCY_INFO.name}
+              alt={headerAgencyName}
               referrerPolicy="no-referrer"
               className="h-9 w-auto object-contain shrink-0"
             />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-sm font-bold text-emerald-900 truncate">
                 <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
-                <span className="truncate">
-                  {isRtl ? AGENCY_INFO.nameUr : AGENCY_INFO.name}
-                </span>
+                <span className="truncate">{headerAgencyName}</span>
               </div>
               {data && (
                 <div className="flex items-center gap-2 text-xs text-slate-600">

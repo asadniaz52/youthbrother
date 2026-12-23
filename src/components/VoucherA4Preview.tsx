@@ -127,7 +127,13 @@ export function VoucherA4Sheets({
   );
   const totalPages = pages.length;
 
-  const agencyDisplayName = isRtl ? AGENCY_INFO.nameUr : AGENCY_INFO.name;
+  const customAgencyName = (booking.agencyName || '').trim();
+  const isDefaultAgency = !customAgencyName || customAgencyName === AGENCY_INFO.name;
+  const agencyDisplayName = isDefaultAgency
+    ? isRtl
+      ? AGENCY_INFO.nameUr
+      : AGENCY_INFO.name
+    : customAgencyName;
   const mdDisplayName = isRtl ? AGENCY_INFO.managingDirectorUr : AGENCY_INFO.managingDirector;
   const officeDisplay = isRtl ? AGENCY_INFO.officeUr : AGENCY_INFO.office;
   const hotelRoute = formatHotelRouteSummary(booking.accommodations);
@@ -158,7 +164,7 @@ export function VoucherA4Sheets({
           <div style={{ display: 'table-cell', verticalAlign: 'middle', width: '84px' }}>
             <img
               src={AGENCY_INFO.logoUrl}
-              alt={AGENCY_INFO.name}
+              alt={agencyDisplayName}
               crossOrigin="anonymous"
               referrerPolicy="no-referrer"
               style={{ height: '50px', width: 'auto', objectFit: 'contain', display: 'block' }}

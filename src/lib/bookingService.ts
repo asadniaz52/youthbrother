@@ -143,7 +143,7 @@ function buildPublicVerificationPayload(
   return {
     bookingId,
     voucherNumber: clampString(form.voucherNumber, FIELD_LIMITS.voucherNumber),
-    agencyName: AGENCY_INFO.name,
+    agencyName: clampString(form.agencyName, FIELD_LIMITS.agencyName) || AGENCY_INFO.name,
     creationDate: clampString(form.creationDate, FIELD_LIMITS.creationDate),
     groupHeadName: clampString(form.groupHeadName, FIELD_LIMITS.groupHeadName) || 'Group Head',
     groupHeadPhone: clampString(form.groupHeadPhone, FIELD_LIMITS.groupHeadPhone),
@@ -236,6 +236,7 @@ export async function fetchAllBookings(): Promise<BookingRecord[]> {
       const raw = d.data() as Partial<BookingRecord>;
       return {
         id: d.id,
+        agencyName: typeof raw.agencyName === 'string' && raw.agencyName.trim() ? raw.agencyName.trim() : AGENCY_INFO.name,
         voucherNumber: raw.voucherNumber || '',
         creationDate: raw.creationDate || '',
         groupCode: raw.groupCode || '',
@@ -403,6 +404,7 @@ export async function fetchBookingDetailWithMeta(bookingId: string): Promise<{
       duplicatesRemoved,
       booking: {
         id: bookingSnap.id,
+        agencyName: typeof b.agencyName === 'string' && b.agencyName.trim() ? b.agencyName.trim() : AGENCY_INFO.name,
         voucherNumber: b.voucherNumber || '',
         creationDate: b.creationDate || '',
         groupCode: b.groupCode || '',
@@ -515,7 +517,11 @@ export async function saveBooking(form: BookingFormState, ownerUid: string): Pro
       oldPilIds = existingPil.docs.map((d) => d.id);
     }
 
+    const resolvedAgencyName =
+      clampString(form.agencyName, FIELD_LIMITS.agencyName) || AGENCY_INFO.name;
+
     const bookingPayload = {
+      agencyName: resolvedAgencyName,
       voucherNumber,
       creationDate: clampString(form.creationDate, FIELD_LIMITS.creationDate),
       groupCode: clampString(form.groupCode, FIELD_LIMITS.groupCode),
@@ -550,6 +556,7 @@ export async function saveBooking(form: BookingFormState, ownerUid: string): Pro
     const updatedForm: BookingFormState = {
       ...form,
       id: bookingId,
+      agencyName: resolvedAgencyName,
       voucherNumber,
       verificationId,
       adults: computedCounts.adults,
@@ -834,10 +841,13 @@ export async function syncAllVouchers(
       if (!backfilledThisOne && existingVerifySnap.exists()) {
         const cur = existingVerifySnap.data() as Record<string, unknown>;
         const curPilgrims = Array.isArray(cur.pilgrims) ? cur.pilgrims : null;
+        const expectedAgencyName =
+          clampString(detail.agencyName, FIELD_LIMITS.agencyName) || AGENCY_INFO.name;
         const alreadySynced =
           curPilgrims !== null &&
           curPilgrims.length === detail.pilgrims.slice(0, 500).length &&
           cur.bookingId === rec.id &&
+          cur.agencyName === expectedAgencyName &&
           cur.voucherNumber === detail.voucherNumber &&
           cur.groupCode === detail.groupCode &&
           cur.bookingReference === detail.bookingReference &&

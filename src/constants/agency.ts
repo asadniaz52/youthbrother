@@ -16,6 +16,7 @@ export const AGENCY_INFO = {
 } as const;
 
 export const FIELD_LIMITS = {
+  agencyName: 120,
   voucherNumber: 32,
   creationDate: 20,
   groupCode: 64,

@@ -76,6 +76,7 @@ service cloud.firestore {
           'ownerUid', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
+          'agencyName',
           'voucherNumber', 'creationDate', 'groupCode', 'bookingReference',
           'verificationId', 'adults', 'children', 'infants', 'totalPilgrims',
           'arrivalDate', 'departureDate', 'totalNights', 'ziyarat',
@@ -84,6 +85,7 @@ service cloud.firestore {
           'pilgrimCount', 'accommodationCount', 'transportCount',
           'ownerUid', 'createdAt', 'updatedAt'
         ]) &&
+        (!('agencyName' in data) || isStrLen(data.agencyName, 0, 120)) &&
         isStrLen(data.voucherNumber, 10, 32) &&
         data.voucherNumber.matches('^YB-[0-9]{4}-[0-9]{4,6}$') &&
         isStrLen(data.creationDate, 0, 20) &&
@@ -336,6 +338,7 @@ service cloud.firestore {
             incoming().createdAt == existing().createdAt &&
             incoming().updatedAt == request.time &&
             incoming().diff(existing()).affectedKeys().hasOnly([
+              'agencyName',
               'voucherNumber', 'creationDate', 'groupCode', 'bookingReference',
               'verificationId', 'adults', 'children', 'infants', 'totalPilgrims',
               'arrivalDate', 'departureDate', 'totalNights', 'ziyarat',

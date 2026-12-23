@@ -384,6 +384,18 @@ export function BookingFormView({
           <span className="text-xs font-mono font-normal opacity-90">{form.verificationId}</span>
         </div>
         <div className="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="sm:col-span-2 lg:col-span-3">
+            <label className={labelCls}>{t(lang, 'agencyNameInput')}</label>
+            <input
+              type="text"
+              value={form.agencyName ?? ''}
+              maxLength={FIELD_LIMITS.agencyName}
+              onChange={(e) => updateField('agencyName', e.target.value)}
+              className={`${inputCls} font-semibold text-emerald-900`}
+              placeholder={t(lang, 'agencyNamePlaceholder')}
+            />
+            <p className="text-[11px] text-slate-500 mt-1">{t(lang, 'agencyNameHint')}</p>
+          </div>
           <div>
             <label className={labelCls}>{t(lang, 'voucherNumber')}</label>
             <input
@@ -1199,7 +1211,11 @@ export function BookingFormView({
             />
             <div className="space-y-1 text-sm">
               <p className="font-bold text-slate-900">
-                {lang === 'ur' ? AGENCY_INFO.nameUr : AGENCY_INFO.name}
+                {(form.agencyName || '').trim() && (form.agencyName || '').trim() !== AGENCY_INFO.name
+                  ? form.agencyName
+                  : lang === 'ur'
+                    ? AGENCY_INFO.nameUr
+                    : AGENCY_INFO.name}
               </p>
               <p className="text-slate-600 text-xs">
                 <span className="font-semibold">{t(lang, 'mdLabel')}:</span>{' '}
