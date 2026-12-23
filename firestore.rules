@@ -204,14 +204,14 @@ service cloud.firestore {
           'departureTime', 'arrivalDate', 'arrivalTime', 'pnr'
         ]) &&
         (!('airlineName' in flight) || isStrLen(flight.airlineName, 0, 100)) &&
-        isStrLen(flight.airport, 0, 120) &&
-        isStrLen(flight.sector, 0, 80) &&
-        isStrLen(flight.flightNumber, 0, 40) &&
-        isStrLen(flight.departureDate, 0, 20) &&
-        isStrLen(flight.departureTime, 0, 20) &&
-        isStrLen(flight.arrivalDate, 0, 20) &&
-        isStrLen(flight.arrivalTime, 0, 20) &&
-        isStrLen(flight.pnr, 0, 40);
+        (!('airport' in flight) || isStrLen(flight.airport, 0, 120)) &&
+        (!('sector' in flight) || isStrLen(flight.sector, 0, 80)) &&
+        (!('flightNumber' in flight) || isStrLen(flight.flightNumber, 0, 40)) &&
+        (!('departureDate' in flight) || isStrLen(flight.departureDate, 0, 20)) &&
+        (!('departureTime' in flight) || isStrLen(flight.departureTime, 0, 20)) &&
+        (!('arrivalDate' in flight) || isStrLen(flight.arrivalDate, 0, 20)) &&
+        (!('arrivalTime' in flight) || isStrLen(flight.arrivalTime, 0, 20)) &&
+        (!('pnr' in flight) || isStrLen(flight.pnr, 0, 40));
     }
 
     function isValidVerification(data) {
@@ -235,9 +235,9 @@ service cloud.firestore {
         (!('bookingId' in data) || isValidId(data.bookingId)) &&
         isStrLen(data.voucherNumber, 10, 32) &&
         data.voucherNumber.matches('^YB-[0-9]{4}-[0-9]{4,6}$') &&
-        isStrLen(data.agencyName, 1, 120) &&
+        isStrLen(data.agencyName, 0, 120) &&
         isStrLen(data.creationDate, 0, 20) &&
-        isStrLen(data.groupHeadName, 1, 160) &&
+        isStrLen(data.groupHeadName, 0, 160) &&
         (!('groupHeadPhone' in data) || isStrLen(data.groupHeadPhone, 0, 60)) &&
         (!('groupHeadWhatsapp' in data) || isStrLen(data.groupHeadWhatsapp, 0, 60)) &&
         (!('groupCode' in data) || isStrLen(data.groupCode, 0, 64)) &&
@@ -258,11 +258,9 @@ service cloud.firestore {
         isValidFlightSummary(data.returnFlight) &&
         data.accommodations is list &&
         data.accommodations.size() <= 25 &&
-        (data.accommodations.size() == 0 || data.accommodations[0] is map) &&
         data.transportation is list &&
         data.transportation.size() <= 25 &&
-        (data.transportation.size() == 0 || data.transportation[0] is map) &&
-        (!('pilgrims' in data) || (data.pilgrims is list && data.pilgrims.size() <= 500 && (data.pilgrims.size() == 0 || data.pilgrims[0] is map))) &&
+        (!('pilgrims' in data) || (data.pilgrims is list && data.pilgrims.size() <= 500)) &&
         data.updatedAt is timestamp;
     }
 
@@ -382,7 +380,8 @@ service cloud.firestore {
           isValidId(bookingId) &&
           isValidId(flightId) &&
           isValidFlight(incoming()) &&
-          existsAfter(/databases/$(database)/documents/bookings/$(bookingId));
+          (exists(/databases/$(database)/documents/bookings/$(bookingId)) ||
+            existsAfter(/databases/$(database)/documents/bookings/$(bookingId)));
         allow update: if isValidFlight(incoming()) &&
           isAdmin() &&
           isValidId(bookingId) &&
@@ -406,7 +405,8 @@ service cloud.firestore {
           isValidId(bookingId) &&
           isValidId(accId) &&
           isValidAccommodation(incoming()) &&
-          existsAfter(/databases/$(database)/documents/bookings/$(bookingId));
+          (exists(/databases/$(database)/documents/bookings/$(bookingId)) ||
+            existsAfter(/databases/$(database)/documents/bookings/$(bookingId)));
         allow update: if isValidAccommodation(incoming()) &&
           isAdmin() &&
           isValidId(bookingId) &&
@@ -430,7 +430,8 @@ service cloud.firestore {
           isValidId(bookingId) &&
           isValidId(transId) &&
           isValidTransportation(incoming()) &&
-          existsAfter(/databases/$(database)/documents/bookings/$(bookingId));
+          (exists(/databases/$(database)/documents/bookings/$(bookingId)) ||
+            existsAfter(/databases/$(database)/documents/bookings/$(bookingId)));
         allow update: if isValidTransportation(incoming()) &&
           isAdmin() &&
           isValidId(bookingId) &&
@@ -452,7 +453,8 @@ service cloud.firestore {
           isValidId(bookingId) &&
           isValidId(pilgrimId) &&
           isValidPilgrim(incoming()) &&
-          existsAfter(/databases/$(database)/documents/bookings/$(bookingId));
+          (exists(/databases/$(database)/documents/bookings/$(bookingId)) ||
+            existsAfter(/databases/$(database)/documents/bookings/$(bookingId)));
         allow update: if isValidPilgrim(incoming()) &&
           isAdmin() &&
           isValidId(bookingId) &&
@@ -479,36 +481,11 @@ service cloud.firestore {
     match /booking_verification/{verificationId} {
       allow get: if isValidId(verificationId) && verificationId.size() >= 16;
       allow list: if false;
-      allow create: if isAdmin() &&
+      allow create, update: if isAdmin() &&
         isValidId(verificationId) &&
         verificationId.size() >= 16 &&
         isValidVerification(incoming()) &&
         incoming().updatedAt == request.time;
-      allow update: if isValidVerification(incoming()) &&
-        isAdmin() &&
-        isValidId(verificationId) &&
-        verificationId.size() >= 16 &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).addedKeys().hasOnly([
-          'bookingId', 'voucherNumber', 'agencyName', 'creationDate', 'groupHeadName',
-          'groupHeadPhone', 'groupHeadWhatsapp',
-          'groupCode', 'bookingReference',
-          'adults', 'children', 'infants', 'totalPilgrims',
-          'arrivalDate', 'departureDate', 'totalNights', 'ziyarat',
-          'remarks', 'urduInstructions', 'language',
-          'status', 'departureFlight', 'returnFlight',
-          'accommodations', 'transportation', 'pilgrims', 'updatedAt'
-        ]) &&
-        incoming().diff(existing()).changedKeys().hasOnly([
-          'bookingId', 'voucherNumber', 'agencyName', 'creationDate', 'groupHeadName',
-          'groupHeadPhone', 'groupHeadWhatsapp',
-          'groupCode', 'bookingReference',
-          'adults', 'children', 'infants', 'totalPilgrims',
-          'arrivalDate', 'departureDate', 'totalNights', 'ziyarat',
-          'remarks', 'urduInstructions', 'language',
-          'status', 'departureFlight', 'returnFlight',
-          'accommodations', 'transportation', 'pilgrims', 'updatedAt'
-        ]);
       allow delete: if isAdmin() && isValidId(verificationId);
     }
 

@@ -27,7 +27,7 @@ import {
   VerificationAccessAction,
   VerificationAccessLog,
 } from '../types/booking';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import {
   calculateNights,
   clampString,
@@ -61,6 +61,18 @@ function timestampToMs(val: unknown): number {
 function normalizeGenderValue(raw: unknown): PassengerGender {
   if (raw === 'Male' || raw === 'Female' || raw === 'Other') return raw;
   return '';
+}
+
+function isValidFirestoreId(id: string | undefined | null): id is string {
+  return typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id);
+}
+
+function isPermissionDeniedError(err: unknown): boolean {
+  if (typeof err === 'object' && err !== null && 'code' in err) {
+    return String((err as { code: unknown }).code) === 'permission-denied';
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.toLowerCase().includes('missing or insufficient permissions') || msg.toLowerCase().includes('permission-denied');
 }
 
 function sortByOrder<T extends { order?: number; id: string }>(items: T[]): T[] {
@@ -164,7 +176,10 @@ function buildPublicVerificationPayload(
       FIELD_LIMITS.urduInstructions
     ),
     language: (form.language === 'ur' ? 'ur' : 'en') as 'en' | 'ur',
-    status: form.status,
+    status:
+      form.status === 'Pending' || form.status === 'Cancelled'
+        ? form.status
+        : ('Confirmed' as const),
     departureFlight: sanitizeFlightSummary(form.departureFlight),
     returnFlight: sanitizeFlightSummary(form.returnFlight),
     accommodations: form.accommodations.slice(0, 25).map((acc) => ({
@@ -447,14 +462,18 @@ export async function fetchBookingDetail(bookingId: string): Promise<BookingForm
 
 export async function saveBooking(form: BookingFormState, ownerUid: string): Promise<BookingFormState> {
   const isNew = !form.id;
-  const bookingId = form.id || generateSafeId('bk');
+  const bookingId = isValidFirestoreId(form.id) ? form.id : generateSafeId('bk');
   const verificationId =
     form.verificationId && /^[a-zA-Z0-9_-]{16,128}$/.test(form.verificationId)
       ? form.verificationId
       : generateVerificationId();
   const basePath = `bookings/${bookingId}`;
+  const effectiveUid = auth.currentUser?.uid || ownerUid;
 
-  const { list: dedupedPilgrims } = dedupePilgrims(form.pilgrims);
+  const { list: rawDedupedPilgrims } = dedupePilgrims(form.pilgrims);
+  const dedupedPilgrims = rawDedupedPilgrims.slice(0, 500);
+  const clampedAccommodations = form.accommodations.slice(0, 50);
+  const clampedTransportation = form.transportation.slice(0, 50);
 
   const computedCounts =
     dedupedPilgrims.length > 0
@@ -463,10 +482,12 @@ export async function saveBooking(form: BookingFormState, ownerUid: string): Pro
           adults: Math.max(0, Math.min(500, Math.round(Number(form.adults) || 0))),
           children: Math.max(0, Math.min(500, Math.round(Number(form.children) || 0))),
           infants: Math.max(0, Math.min(500, Math.round(Number(form.infants) || 0))),
-          total:
+          total: Math.min(
+            1500,
             Math.max(0, Math.min(500, Math.round(Number(form.adults) || 0))) +
-            Math.max(0, Math.min(500, Math.round(Number(form.children) || 0))) +
-            Math.max(0, Math.min(500, Math.round(Number(form.infants) || 0))),
+              Math.max(0, Math.min(500, Math.round(Number(form.children) || 0))) +
+              Math.max(0, Math.min(500, Math.round(Number(form.infants) || 0)))
+          ),
         };
 
   const totalNights =
@@ -474,33 +495,39 @@ export async function saveBooking(form: BookingFormState, ownerUid: string): Pro
     Math.max(0, Math.min(365, Math.round(Number(form.totalNights) || 0)));
 
   let voucherNumber = clampString(form.voucherNumber, FIELD_LIMITS.voucherNumber);
-  const currentYear = new Date().getFullYear();
+  const currentYear = Math.max(2024, Math.min(2100, new Date().getFullYear()));
 
-  try {
-    let existingOwnerUid = ownerUid;
-    let existingCreatedAt: unknown = serverTimestamp();
-    let oldAccIds: string[] = [];
-    let oldTrnIds: string[] = [];
-    let oldPilIds: string[] = [];
-    let nextCounterSeq = 1;
-    let seededSample = true;
+  let existingOwnerUid = effectiveUid;
+  let existingCreatedAt: unknown = serverTimestamp();
+  let oldAccIds: string[] = [];
+  let oldTrnIds: string[] = [];
+  let oldPilIds: string[] = [];
+  let nextCounterSeq = 1;
+  let seededSample = true;
 
-    if (isNew) {
+  // Step 1: Read sequence counter (new booking) or existing document & subcollection IDs (edit)
+  if (isNew) {
+    try {
       const counterSnap = await getDoc(doc(db, COUNTERS_PATH));
       if (counterSnap.exists()) {
         const cData = counterSnap.data();
         nextCounterSeq = cData.year === currentYear ? Number(cData.lastSequence || 0) + 1 : 1;
         seededSample = Boolean(cData.seededSample);
       }
-      if (!/^YB-[0-9]{4}-[0-9]{4,6}$/.test(voucherNumber)) {
-        voucherNumber = formatVoucherNumber(currentYear, nextCounterSeq);
-      } else {
-        const match = voucherNumber.match(/^YB-([0-9]{4})-([0-9]{4,6})$/);
-        if (match && Number(match[1]) === currentYear) {
-          nextCounterSeq = Math.max(nextCounterSeq, Number(match[2]));
-        }
-      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, COUNTERS_PATH);
+    }
+    if (!/^YB-[0-9]{4}-[0-9]{4,6}$/.test(voucherNumber)) {
+      voucherNumber = formatVoucherNumber(currentYear, Math.max(1, Math.min(999999, nextCounterSeq)));
     } else {
+      const match = voucherNumber.match(/^YB-([0-9]{4})-([0-9]{4,6})$/);
+      if (match && Number(match[1]) === currentYear) {
+        nextCounterSeq = Math.max(nextCounterSeq, Number(match[2]));
+      }
+    }
+    nextCounterSeq = Math.max(0, Math.min(999999, Math.round(nextCounterSeq)));
+  } else {
+    try {
       const [existingDoc, existingAcc, existingTrn, existingPil] = await Promise.all([
         getDoc(doc(db, 'bookings', bookingId)),
         getDocs(query(collection(db, basePath, 'accommodations'), limit(50))),
@@ -512,7 +539,7 @@ export async function saveBooking(form: BookingFormState, ownerUid: string): Pro
         existingOwnerUid =
           typeof data.ownerUid === 'string' && data.ownerUid.trim().length > 0
             ? data.ownerUid
-            : ownerUid;
+            : effectiveUid;
         existingCreatedAt =
           data.createdAt &&
           typeof data.createdAt === 'object' &&
@@ -523,166 +550,233 @@ export async function saveBooking(form: BookingFormState, ownerUid: string): Pro
       oldAccIds = existingAcc.docs.map((d) => d.id);
       oldTrnIds = existingTrn.docs.map((d) => d.id);
       oldPilIds = existingPil.docs.map((d) => d.id);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, basePath);
     }
+  }
 
-    const resolvedAgencyName =
-      clampString(form.agencyName, FIELD_LIMITS.agencyName) || AGENCY_INFO.name;
+  const resolvedAgencyName =
+    clampString(form.agencyName, FIELD_LIMITS.agencyName) || AGENCY_INFO.name;
 
-    const bookingPayload = {
-      agencyName: resolvedAgencyName,
-      voucherNumber,
-      creationDate: clampString(form.creationDate, FIELD_LIMITS.creationDate),
-      groupCode: clampString(form.groupCode, FIELD_LIMITS.groupCode),
-      bookingReference: clampString(form.bookingReference, FIELD_LIMITS.bookingReference),
-      verificationId,
-      adults: computedCounts.adults,
-      children: computedCounts.children,
-      infants: computedCounts.infants,
-      totalPilgrims: computedCounts.total,
-      arrivalDate: clampString(form.arrivalDate, FIELD_LIMITS.arrivalDate),
-      departureDate: clampString(form.departureDate, FIELD_LIMITS.departureDate),
-      totalNights,
-      ziyarat: clampString(form.ziyarat, FIELD_LIMITS.ziyarat),
-      groupHeadName: clampString(form.groupHeadName, FIELD_LIMITS.groupHeadName),
-      groupHeadPhone: clampString(form.groupHeadPhone, FIELD_LIMITS.groupHeadPhone),
-      groupHeadWhatsapp: clampString(form.groupHeadWhatsapp, FIELD_LIMITS.groupHeadWhatsapp),
-      remarks: clampString(form.remarks, FIELD_LIMITS.remarks),
-      urduInstructions: clampString(
-        form.urduInstructions !== undefined ? form.urduInstructions : DEFAULT_URDU_INSTRUCTIONS,
-        FIELD_LIMITS.urduInstructions
-      ),
-      status: form.status,
-      language: form.language,
-      pilgrimCount: dedupedPilgrims.length,
-      accommodationCount: form.accommodations.length,
-      transportCount: form.transportation.length,
-      ownerUid: existingOwnerUid,
-      createdAt: existingCreatedAt,
-      updatedAt: serverTimestamp(),
-    };
+  const bookingPayload = {
+    agencyName: resolvedAgencyName,
+    voucherNumber,
+    creationDate: clampString(form.creationDate, FIELD_LIMITS.creationDate),
+    groupCode: clampString(form.groupCode, FIELD_LIMITS.groupCode),
+    bookingReference: clampString(form.bookingReference, FIELD_LIMITS.bookingReference),
+    verificationId,
+    adults: computedCounts.adults,
+    children: computedCounts.children,
+    infants: computedCounts.infants,
+    totalPilgrims: computedCounts.total,
+    arrivalDate: clampString(form.arrivalDate, FIELD_LIMITS.arrivalDate),
+    departureDate: clampString(form.departureDate, FIELD_LIMITS.departureDate),
+    totalNights,
+    ziyarat: clampString(form.ziyarat, FIELD_LIMITS.ziyarat),
+    groupHeadName: clampString(form.groupHeadName, FIELD_LIMITS.groupHeadName),
+    groupHeadPhone: clampString(form.groupHeadPhone, FIELD_LIMITS.groupHeadPhone),
+    groupHeadWhatsapp: clampString(form.groupHeadWhatsapp, FIELD_LIMITS.groupHeadWhatsapp),
+    remarks: clampString(form.remarks, FIELD_LIMITS.remarks),
+    urduInstructions: clampString(
+      form.urduInstructions !== undefined ? form.urduInstructions : DEFAULT_URDU_INSTRUCTIONS,
+      FIELD_LIMITS.urduInstructions
+    ),
+    status: form.status === 'Pending' || form.status === 'Cancelled' ? form.status : ('Confirmed' as const),
+    language: form.language === 'ur' ? ('ur' as const) : ('en' as const),
+    pilgrimCount: dedupedPilgrims.length,
+    accommodationCount: clampedAccommodations.length,
+    transportCount: clampedTransportation.length,
+    ownerUid: existingOwnerUid,
+    createdAt: existingCreatedAt,
+    updatedAt: serverTimestamp(),
+  };
 
-    const updatedForm: BookingFormState = {
-      ...form,
-      id: bookingId,
-      agencyName: resolvedAgencyName,
-      voucherNumber,
-      verificationId,
-      adults: computedCounts.adults,
-      children: computedCounts.children,
-      infants: computedCounts.infants,
-      totalPilgrims: computedCounts.total,
-      totalNights,
-      accommodations: form.accommodations.map((acc, idx) => ({
-        ...acc,
-        id: acc.id || generateSafeId('acc'),
-        order: idx,
-        nights:
-          calculateNights(acc.checkInDate, acc.checkOutDate) || Math.max(0, Number(acc.nights) || 0),
-      })),
-      transportation: form.transportation.map((trn, idx) => ({
-        ...trn,
-        id: trn.id || generateSafeId('trn'),
-        order: idx,
-      })),
-      pilgrims: dedupedPilgrims.map((p, idx) => ({
-        ...p,
-        id: p.id || generateSafeId('pil'),
-        order: idx,
-      })),
-    };
+  const updatedForm: BookingFormState = {
+    ...form,
+    id: bookingId,
+    agencyName: resolvedAgencyName,
+    voucherNumber,
+    verificationId,
+    adults: computedCounts.adults,
+    children: computedCounts.children,
+    infants: computedCounts.infants,
+    totalPilgrims: computedCounts.total,
+    totalNights,
+    accommodations: clampedAccommodations.map((acc, idx) => ({
+      ...acc,
+      id: isValidFirestoreId(acc.id) ? acc.id : generateSafeId('acc'),
+      order: Math.max(0, Math.min(50, idx)),
+      nights:
+        calculateNights(acc.checkInDate, acc.checkOutDate) ||
+        Math.max(0, Math.min(365, Math.round(Number(acc.nights) || 0))),
+    })),
+    transportation: clampedTransportation.map((trn, idx) => ({
+      ...trn,
+      id: isValidFirestoreId(trn.id) ? trn.id : generateSafeId('trn'),
+      order: Math.max(0, Math.min(50, idx)),
+    })),
+    pilgrims: dedupedPilgrims.map((p, idx) => ({
+      ...p,
+      id: isValidFirestoreId(p.id) ? p.id : generateSafeId('pil'),
+      order: Math.max(0, Math.min(500, idx)),
+    })),
+  };
 
-    type BatchOp = (batch: ReturnType<typeof writeBatch>) => void;
-    const ops: BatchOp[] = [];
-
-    ops.push((b) => b.set(doc(db, 'bookings', bookingId), bookingPayload));
-    if (isNew) {
-      ops.push((b) =>
-        b.set(doc(db, COUNTERS_PATH), {
-          year: currentYear,
-          lastSequence: nextCounterSeq,
-          seededSample,
-          updatedAt: serverTimestamp(),
-        })
-      );
+  // Step 2: Persist parent booking FIRST so subcollection parent existence checks always pass
+  const writeParent = () => setDoc(doc(db, 'bookings', bookingId), bookingPayload);
+  try {
+    await writeParent();
+  } catch (error) {
+    if (isPermissionDeniedError(error) && auth.currentUser) {
+      // Refresh ID token once in case email_verified or claims changed after login
+      try {
+        const tokenRes = await auth.currentUser.getIdTokenResult(true);
+        console.warn('Retrying booking write after ID token refresh:', {
+          uid: auth.currentUser.uid,
+          email: tokenRes.claims.email,
+          email_verified: tokenRes.claims.email_verified,
+        });
+        await writeParent();
+      } catch (retryError) {
+        console.error('saveBooking parent write failed:', { isNew, bookingId, verificationId, voucherNumber });
+        handleFirestoreError(retryError, isNew ? OperationType.CREATE : OperationType.UPDATE, basePath);
+      }
+    } else {
+      console.error('saveBooking parent write failed:', { isNew, bookingId, verificationId, voucherNumber });
+      handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, basePath);
     }
+  }
 
-    ops.push((b) =>
-      b.set(doc(db, basePath, 'flights', 'departure'), sanitizeFlight(updatedForm.departureFlight, 'departure'))
+  // Step 3: Update sequence counter (new booking)
+  if (isNew) {
+    try {
+      await setDoc(doc(db, COUNTERS_PATH), {
+        year: currentYear,
+        lastSequence: nextCounterSeq,
+        seededSample,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, COUNTERS_PATH);
+    }
+  }
+
+  // Step 4: Write flights subcollection
+  try {
+    const flightsBatch = writeBatch(db);
+    flightsBatch.set(
+      doc(db, basePath, 'flights', 'departure'),
+      sanitizeFlight(updatedForm.departureFlight, 'departure')
     );
-    ops.push((b) =>
-      b.set(doc(db, basePath, 'flights', 'return'), sanitizeFlight(updatedForm.returnFlight, 'return'))
+    flightsBatch.set(
+      doc(db, basePath, 'flights', 'return'),
+      sanitizeFlight(updatedForm.returnFlight, 'return')
     );
+    await flightsBatch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${basePath}/flights`);
+  }
 
-    const verificationPayload = buildPublicVerificationPayload(updatedForm, computedCounts, bookingId);
-    ops.push((b) => b.set(doc(db, 'booking_verification', verificationId), verificationPayload));
-
+  // Step 5: Write accommodations subcollection (parent booking already exists)
+  try {
+    const accBatch = writeBatch(db);
     const newAccSet = new Set(updatedForm.accommodations.map((a) => a.id));
     oldAccIds
       .filter((id) => !newAccSet.has(id))
-      .forEach((id) => ops.push((b) => b.delete(doc(db, basePath, 'accommodations', id))));
+      .forEach((id) => accBatch.delete(doc(db, basePath, 'accommodations', id)));
     updatedForm.accommodations.forEach((acc, idx) => {
-      ops.push((b) =>
-        b.set(doc(db, basePath, 'accommodations', acc.id), {
-          order: idx,
-          packageName: clampString(acc.packageName, FIELD_LIMITS.packageName),
-          city: acc.city === 'Madinah' ? 'Madinah' : 'Makkah',
-          hotelName: clampString(acc.hotelName, FIELD_LIMITS.hotelName),
-          checkInDate: clampString(acc.checkInDate, FIELD_LIMITS.date),
-          checkOutDate: clampString(acc.checkOutDate, FIELD_LIMITS.date),
-          nights: acc.nights,
-          roomType: clampString(acc.roomType, FIELD_LIMITS.roomType),
-        })
-      );
+      accBatch.set(doc(db, basePath, 'accommodations', acc.id), {
+        order: Math.max(0, Math.min(50, idx)),
+        packageName: clampString(acc.packageName, FIELD_LIMITS.packageName),
+        city: acc.city === 'Madinah' ? 'Madinah' : 'Makkah',
+        hotelName: clampString(acc.hotelName, FIELD_LIMITS.hotelName),
+        checkInDate: clampString(acc.checkInDate, FIELD_LIMITS.date),
+        checkOutDate: clampString(acc.checkOutDate, FIELD_LIMITS.date),
+        nights: Math.max(0, Math.min(365, Math.round(Number(acc.nights) || 0))),
+        roomType: clampString(acc.roomType, FIELD_LIMITS.roomType),
+      });
     });
+    await accBatch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${basePath}/accommodations`);
+  }
 
+  // Step 6: Write transportation subcollection
+  try {
+    const trnBatch = writeBatch(db);
     const newTrnSet = new Set(updatedForm.transportation.map((t) => t.id));
     oldTrnIds
       .filter((id) => !newTrnSet.has(id))
-      .forEach((id) => ops.push((b) => b.delete(doc(db, basePath, 'transportation', id))));
+      .forEach((id) => trnBatch.delete(doc(db, basePath, 'transportation', id)));
     updatedForm.transportation.forEach((trn, idx) => {
-      ops.push((b) =>
-        b.set(doc(db, basePath, 'transportation', trn.id), {
-          order: idx,
-          transporter: clampString(trn.transporter, FIELD_LIMITS.transporter),
-          route: clampString(trn.route, FIELD_LIMITS.route),
-          transportType: clampString(trn.transportType, FIELD_LIMITS.transportType),
-        })
-      );
+      trnBatch.set(doc(db, basePath, 'transportation', trn.id), {
+        order: Math.max(0, Math.min(50, idx)),
+        transporter: clampString(trn.transporter, FIELD_LIMITS.transporter),
+        route: clampString(trn.route, FIELD_LIMITS.route),
+        transportType: clampString(trn.transportType, FIELD_LIMITS.transportType),
+      });
     });
+    await trnBatch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${basePath}/transportation`);
+  }
 
+  // Step 7: Write pilgrims subcollection (chunked <= 400 ops)
+  try {
+    type BatchOp = (batch: ReturnType<typeof writeBatch>) => void;
+    const pilOps: BatchOp[] = [];
     const newPilSet = new Set(updatedForm.pilgrims.map((p) => p.id));
     oldPilIds
       .filter((id) => !newPilSet.has(id))
-      .forEach((id) => ops.push((b) => b.delete(doc(db, basePath, 'pilgrims', id))));
+      .forEach((id) => pilOps.push((b) => b.delete(doc(db, basePath, 'pilgrims', id))));
     updatedForm.pilgrims.forEach((p, idx) => {
-      ops.push((b) =>
+      pilOps.push((b) =>
         b.set(doc(db, basePath, 'pilgrims', p.id), sanitizePilgrim(p, idx, updatedForm.groupCode))
       );
     });
-
     const CHUNK_SIZE = 400;
-    for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
-      const batch = writeBatch(db);
-      ops.slice(i, i + CHUNK_SIZE).forEach((fn) => fn(batch));
-      await batch.commit();
+    for (let i = 0; i < pilOps.length; i += CHUNK_SIZE) {
+      const pilBatch = writeBatch(db);
+      pilOps.slice(i, i + CHUNK_SIZE).forEach((fn) => fn(pilBatch));
+      await pilBatch.commit();
     }
-
-    return updatedForm;
   } catch (error) {
-    console.error('saveBooking failed diagnostic:', {
-      isNew,
-      bookingId,
-      verificationId,
-      voucherNumber,
-      pilgrimsCount: dedupedPilgrims.length,
-      accommodationsCount: form.accommodations.length,
-      transportationCount: form.transportation.length,
-      agencyNameLen: (form.agencyName || '').length,
-      urduInstructionsLen: (form.urduInstructions || '').length,
-      remarksLen: (form.remarks || '').length,
-    });
-    handleFirestoreError(error, OperationType.WRITE, basePath);
+    handleFirestoreError(error, OperationType.WRITE, `${basePath}/pilgrims`);
   }
+
+  // Step 8: Write full QR verification snapshot
+  const verifyPath = `booking_verification/${verificationId}`;
+  const verificationPayload = buildPublicVerificationPayload(updatedForm, computedCounts, bookingId);
+  try {
+    await setDoc(doc(db, 'booking_verification', verificationId), verificationPayload);
+  } catch (error) {
+    console.error('booking_verification write failed diagnostic:', {
+      verificationId,
+      verificationIdLen: verificationId.length,
+      bookingId,
+      voucherNumber: verificationPayload.voucherNumber,
+      agencyNameLen: verificationPayload.agencyName.length,
+      groupHeadNameLen: verificationPayload.groupHeadName.length,
+      remarksLen: verificationPayload.remarks.length,
+      urduInstructionsLen: verificationPayload.urduInstructions.length,
+      status: verificationPayload.status,
+      language: verificationPayload.language,
+      totalNights: verificationPayload.totalNights,
+      adults: verificationPayload.adults,
+      children: verificationPayload.children,
+      infants: verificationPayload.infants,
+      totalPilgrims: verificationPayload.totalPilgrims,
+      accommodationsLen: verificationPayload.accommodations.length,
+      transportationLen: verificationPayload.transportation.length,
+      pilgrimsLen: verificationPayload.pilgrims.length,
+      keys: Object.keys(verificationPayload),
+      departureFlightKeys: Object.keys(verificationPayload.departureFlight),
+      returnFlightKeys: Object.keys(verificationPayload.returnFlight),
+    });
+    handleFirestoreError(error, OperationType.WRITE, verifyPath);
+  }
+
+  return updatedForm;
 }
 
 export async function deleteBooking(bookingId: string, verificationId: string): Promise<void> {
