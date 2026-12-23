@@ -99,17 +99,18 @@ function sanitizeFlight(flight: FlightData, direction: 'departure' | 'return') {
   };
 }
 
-function sanitizeFlightSummary(flight: FlightData) {
+function sanitizeFlightSummary(flight: FlightData | undefined | null) {
+  const f = flight || ({} as Partial<FlightData>);
   return {
-    airlineName: clampString(flight.airlineName, FIELD_LIMITS.airlineName),
-    airport: clampString(flight.airport, FIELD_LIMITS.airport),
-    sector: clampString(flight.sector, FIELD_LIMITS.sector),
-    flightNumber: clampString(flight.flightNumber, FIELD_LIMITS.flightNumber),
-    departureDate: clampString(flight.departureDate, FIELD_LIMITS.date),
-    departureTime: clampString(flight.departureTime, FIELD_LIMITS.time),
-    arrivalDate: clampString(flight.arrivalDate, FIELD_LIMITS.date),
-    arrivalTime: clampString(flight.arrivalTime, FIELD_LIMITS.time),
-    pnr: clampString(flight.pnr, FIELD_LIMITS.pnr),
+    airlineName: clampString(f.airlineName, FIELD_LIMITS.airlineName),
+    airport: clampString(f.airport, FIELD_LIMITS.airport),
+    sector: clampString(f.sector, FIELD_LIMITS.sector),
+    flightNumber: clampString(f.flightNumber, FIELD_LIMITS.flightNumber),
+    departureDate: clampString(f.departureDate, FIELD_LIMITS.date),
+    departureTime: clampString(f.departureTime, FIELD_LIMITS.time),
+    arrivalDate: clampString(f.arrivalDate, FIELD_LIMITS.date),
+    arrivalTime: clampString(f.arrivalTime, FIELD_LIMITS.time),
+    pnr: clampString(f.pnr, FIELD_LIMITS.pnr),
   };
 }
 
@@ -133,6 +134,12 @@ function sanitizePilgrim(p: PilgrimEntry, idx: number, fallbackGroupCode: string
   };
 }
 
+function toClampedInt(val: unknown, min: number, max: number): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return min;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
 /**
  * Builds the full original voucher snapshot stored under `booking_verification/{verificationId}`
  * so anyone scanning the exact unpredictable QR code can view the original A4 PDF voucher
@@ -145,10 +152,14 @@ function buildPublicVerificationPayload(
 ) {
   const nights =
     calculateNights(form.arrivalDate, form.departureDate) ||
-    Math.max(0, Math.min(365, Number(form.totalNights) || 0));
+    toClampedInt(form.totalNights, 0, 365);
 
-  const cleanPilgrims = form.pilgrims.slice(0, 500).map((p, idx) => ({
-    id: p.id || `pil_${idx + 1}`,
+  const safePilgrims = Array.isArray(form.pilgrims) ? form.pilgrims : [];
+  const safeAccommodations = Array.isArray(form.accommodations) ? form.accommodations : [];
+  const safeTransportation = Array.isArray(form.transportation) ? form.transportation : [];
+
+  const cleanPilgrims = safePilgrims.slice(0, 500).map((p, idx) => ({
+    id: isValidFirestoreId(p.id) ? p.id : `pil_${idx + 1}`,
     ...sanitizePilgrim(p, idx, form.groupCode),
   }));
 
@@ -162,17 +173,19 @@ function buildPublicVerificationPayload(
     groupHeadWhatsapp: clampString(form.groupHeadWhatsapp, FIELD_LIMITS.groupHeadWhatsapp),
     groupCode: clampString(form.groupCode, FIELD_LIMITS.groupCode),
     bookingReference: clampString(form.bookingReference, FIELD_LIMITS.bookingReference),
-    adults: counts.adults,
-    children: counts.children,
-    infants: counts.infants,
-    totalPilgrims: counts.total,
+    adults: toClampedInt(counts.adults, 0, 500),
+    children: toClampedInt(counts.children, 0, 500),
+    infants: toClampedInt(counts.infants, 0, 500),
+    totalPilgrims: toClampedInt(counts.total, 0, 1500),
     arrivalDate: clampString(form.arrivalDate, FIELD_LIMITS.arrivalDate),
     departureDate: clampString(form.departureDate, FIELD_LIMITS.departureDate),
-    totalNights: nights,
+    totalNights: toClampedInt(nights, 0, 365),
     ziyarat: clampString(form.ziyarat, FIELD_LIMITS.ziyarat),
     remarks: clampString(form.remarks, FIELD_LIMITS.remarks),
     urduInstructions: clampString(
-      form.urduInstructions ?? DEFAULT_URDU_INSTRUCTIONS,
+      form.urduInstructions !== undefined && form.urduInstructions !== null
+        ? form.urduInstructions
+        : DEFAULT_URDU_INSTRUCTIONS,
       FIELD_LIMITS.urduInstructions
     ),
     language: (form.language === 'ur' ? 'ur' : 'en') as 'en' | 'ur',
@@ -182,7 +195,7 @@ function buildPublicVerificationPayload(
         : ('Confirmed' as const),
     departureFlight: sanitizeFlightSummary(form.departureFlight),
     returnFlight: sanitizeFlightSummary(form.returnFlight),
-    accommodations: form.accommodations.slice(0, 25).map((acc) => ({
+    accommodations: safeAccommodations.slice(0, 25).map((acc) => ({
       packageName: clampString(acc.packageName, FIELD_LIMITS.packageName),
       city: (acc.city === 'Madinah' ? 'Madinah' : 'Makkah') as 'Makkah' | 'Madinah',
       hotelName: clampString(acc.hotelName, FIELD_LIMITS.hotelName),
@@ -190,10 +203,10 @@ function buildPublicVerificationPayload(
       checkOutDate: clampString(acc.checkOutDate, FIELD_LIMITS.date),
       nights:
         calculateNights(acc.checkInDate, acc.checkOutDate) ||
-        Math.max(0, Math.min(365, Number(acc.nights) || 0)),
+        toClampedInt(acc.nights, 0, 365),
       roomType: clampString(acc.roomType, FIELD_LIMITS.roomType),
     })),
-    transportation: form.transportation.slice(0, 25).map((trn) => ({
+    transportation: safeTransportation.slice(0, 25).map((trn) => ({
       transporter: clampString(trn.transporter, FIELD_LIMITS.transporter),
       route: clampString(trn.route, FIELD_LIMITS.route),
       transportType: clampString(trn.transportType, FIELD_LIMITS.transportType),
@@ -201,6 +214,115 @@ function buildPublicVerificationPayload(
     pilgrims: cleanPilgrims,
     updatedAt: serverTimestamp(),
   };
+}
+
+function diagnoseVerificationPayload(
+  verificationId: string,
+  payload: Record<string, unknown>,
+  emailVerified?: unknown
+): string {
+  const issues: string[] = [];
+  if (!/^[a-zA-Z0-9_-]{16,128}$/.test(verificationId)) {
+    issues.push(`verificationId(${verificationId.length})`);
+  }
+  const required = [
+    'voucherNumber', 'agencyName', 'creationDate', 'groupHeadName',
+    'adults', 'children', 'infants', 'totalPilgrims',
+    'arrivalDate', 'departureDate', 'totalNights', 'ziyarat',
+    'status', 'departureFlight', 'returnFlight',
+    'accommodations', 'transportation', 'updatedAt',
+  ];
+  const allowed = [
+    'bookingId', 'voucherNumber', 'agencyName', 'creationDate', 'groupHeadName',
+    'groupHeadPhone', 'groupHeadWhatsapp', 'groupCode', 'bookingReference',
+    'adults', 'children', 'infants', 'totalPilgrims',
+    'arrivalDate', 'departureDate', 'totalNights', 'ziyarat',
+    'remarks', 'urduInstructions', 'language',
+    'status', 'departureFlight', 'returnFlight',
+    'accommodations', 'transportation', 'pilgrims', 'updatedAt',
+  ];
+  const keys = Object.keys(payload);
+  const missing = required.filter((k) => !keys.includes(k));
+  const extra = keys.filter((k) => !allowed.includes(k));
+  if (missing.length) issues.push(`missing:${missing.join(',')}`);
+  if (extra.length) issues.push(`extra:${extra.join(',')}`);
+  if ('bookingId' in payload && !isValidFirestoreId(String(payload.bookingId))) {
+    issues.push(`bookingId:${String(payload.bookingId)}`);
+  }
+  const vn = String(payload.voucherNumber ?? '');
+  if (vn.length < 10 || vn.length > 32 || !/^YB-[0-9]{4}-[0-9]{4,6}$/.test(vn)) {
+    issues.push(`voucherNumber:${vn}`);
+  }
+  const strChecks: Array<[string, number, number]> = [
+    ['agencyName', 0, 120],
+    ['creationDate', 0, 20],
+    ['groupHeadName', 0, 160],
+    ['groupHeadPhone', 0, 60],
+    ['groupHeadWhatsapp', 0, 60],
+    ['groupCode', 0, 64],
+    ['bookingReference', 0, 80],
+    ['arrivalDate', 0, 20],
+    ['departureDate', 0, 20],
+    ['ziyarat', 0, 120],
+    ['remarks', 0, 3000],
+    ['urduInstructions', 0, 4000],
+  ];
+  for (const [k, min, max] of strChecks) {
+    if (k in payload) {
+      const v = payload[k];
+      if (typeof v !== 'string' || v.length < min || v.length > max) {
+        issues.push(`${k}(${typeof v}:${typeof v === 'string' ? v.length : 'x'})`);
+      }
+    }
+  }
+  const numChecks: Array<[string, number, number]> = [
+    ['adults', 0, 500],
+    ['children', 0, 500],
+    ['infants', 0, 500],
+    ['totalPilgrims', 0, 1500],
+    ['totalNights', 0, 365],
+  ];
+  for (const [k, min, max] of numChecks) {
+    const v = payload[k];
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max) {
+      issues.push(`${k}(${typeof v}:${String(v)})`);
+    }
+  }
+  if (!['en', 'ur'].includes(String(payload.language))) issues.push(`lang:${String(payload.language)}`);
+  if (!['Confirmed', 'Pending', 'Cancelled'].includes(String(payload.status))) {
+    issues.push(`status:${String(payload.status)}`);
+  }
+  const flightAllowed = [
+    'airlineName', 'airport', 'sector', 'flightNumber', 'departureDate',
+    'departureTime', 'arrivalDate', 'arrivalTime', 'pnr',
+  ];
+  for (const fk of ['departureFlight', 'returnFlight'] as const) {
+    const fv = payload[fk];
+    if (!fv || typeof fv !== 'object' || Array.isArray(fv)) {
+      issues.push(`${fk}:notMap`);
+    } else {
+      const fMap = fv as Record<string, unknown>;
+      const fExtra = Object.keys(fMap).filter((k) => !flightAllowed.includes(k));
+      if (fExtra.length) issues.push(`${fk}:extra:${fExtra.join(',')}`);
+      for (const [sk, sv] of Object.entries(fMap)) {
+        if (typeof sv !== 'string') issues.push(`${fk}.${sk}:${typeof sv}`);
+      }
+    }
+  }
+  const accLen = Array.isArray(payload.accommodations) ? payload.accommodations.length : -1;
+  const trnLen = Array.isArray(payload.transportation) ? payload.transportation.length : -1;
+  const pilLen = Array.isArray(payload.pilgrims) ? payload.pilgrims.length : -1;
+  if (accLen < 0 || accLen > 25) issues.push(`acc:${accLen}`);
+  if (trnLen < 0 || trnLen > 25) issues.push(`trn:${trnLen}`);
+  if (pilLen < 0 || pilLen > 500) issues.push(`pil:${pilLen}`);
+  let approxBytes = 0;
+  try {
+    approxBytes = JSON.stringify({ ...payload, updatedAt: 'ts' }).length;
+  } catch {
+    approxBytes = -1;
+  }
+  const summary = `keys=${keys.length},idLen=${verificationId.length},acc=${accLen},trn=${trnLen},pil=${pilLen},bytes~${approxBytes},ev=${String(emailVerified)}`;
+  return issues.length > 0 ? `fails=[${issues.join('; ')}] ${summary}` : `payloadChecks=PASS ${summary}`;
 }
 
 export async function resolveUserRole(user: User | null): Promise<StaffRole | null> {
@@ -747,33 +869,38 @@ export async function saveBooking(form: BookingFormState, ownerUid: string): Pro
   // Step 8: Write full QR verification snapshot
   const verifyPath = `booking_verification/${verificationId}`;
   const verificationPayload = buildPublicVerificationPayload(updatedForm, computedCounts, bookingId);
+  const writeVerification = () =>
+    setDoc(doc(db, 'booking_verification', verificationId), verificationPayload);
   try {
-    await setDoc(doc(db, 'booking_verification', verificationId), verificationPayload);
+    await writeVerification();
   } catch (error) {
-    console.error('booking_verification write failed diagnostic:', {
+    let finalError: unknown = error;
+    let emailVerifiedClaim: unknown = auth.currentUser?.emailVerified;
+    if (isPermissionDeniedError(error) && auth.currentUser) {
+      try {
+        const tokenRes = await auth.currentUser.getIdTokenResult(true);
+        emailVerifiedClaim = tokenRes.claims.email_verified;
+        await writeVerification();
+        return updatedForm;
+      } catch (retryError) {
+        finalError = retryError;
+      }
+    }
+    const diag = diagnoseVerificationPayload(
       verificationId,
-      verificationIdLen: verificationId.length,
+      verificationPayload as Record<string, unknown>,
+      emailVerifiedClaim
+    );
+    console.error('booking_verification write failed diagnostic:', {
+      diag,
+      verificationId,
       bookingId,
-      voucherNumber: verificationPayload.voucherNumber,
-      agencyNameLen: verificationPayload.agencyName.length,
-      groupHeadNameLen: verificationPayload.groupHeadName.length,
-      remarksLen: verificationPayload.remarks.length,
-      urduInstructionsLen: verificationPayload.urduInstructions.length,
-      status: verificationPayload.status,
-      language: verificationPayload.language,
-      totalNights: verificationPayload.totalNights,
-      adults: verificationPayload.adults,
-      children: verificationPayload.children,
-      infants: verificationPayload.infants,
-      totalPilgrims: verificationPayload.totalPilgrims,
-      accommodationsLen: verificationPayload.accommodations.length,
-      transportationLen: verificationPayload.transportation.length,
-      pilgrimsLen: verificationPayload.pilgrims.length,
       keys: Object.keys(verificationPayload),
       departureFlightKeys: Object.keys(verificationPayload.departureFlight),
       returnFlightKeys: Object.keys(verificationPayload.returnFlight),
     });
-    handleFirestoreError(error, OperationType.WRITE, verifyPath);
+    const baseMsg = finalError instanceof Error ? finalError.message : String(finalError);
+    handleFirestoreError(new Error(`${baseMsg} | ${diag}`), OperationType.WRITE, verifyPath);
   }
 
   return updatedForm;

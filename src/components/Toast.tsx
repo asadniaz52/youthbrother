@@ -36,7 +36,7 @@ function formatToastMessage(raw: string): string {
 export function ToastBanner({ toast, onDismiss }: ToastBannerProps) {
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(onDismiss, toast.type === 'error' ? 7500 : 4200);
+    const timer = window.setTimeout(onDismiss, toast.type === 'error' ? 12000 : 4200);
     return () => window.clearTimeout(timer);
   }, [toast, onDismiss]);
 

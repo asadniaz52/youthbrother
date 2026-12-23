@@ -481,11 +481,16 @@ service cloud.firestore {
     match /booking_verification/{verificationId} {
       allow get: if isValidId(verificationId) && verificationId.size() >= 16;
       allow list: if false;
-      allow create, update: if isAdmin() &&
+      allow create: if isAdmin() &&
         isValidId(verificationId) &&
         verificationId.size() >= 16 &&
-        isValidVerification(incoming()) &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time &&
+        isValidVerification(incoming());
+      allow update: if isAdmin() &&
+        isValidId(verificationId) &&
+        verificationId.size() >= 16 &&
+        incoming().updatedAt == request.time &&
+        isValidVerification(incoming());
       allow delete: if isAdmin() && isValidId(verificationId);
     }
 
