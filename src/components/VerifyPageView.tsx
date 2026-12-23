@@ -7,12 +7,20 @@ import {
   Download,
   Printer,
   AlertTriangle,
+  Search,
+  Users,
 } from 'lucide-react';
 import { AGENCY_INFO, DEFAULT_URDU_INSTRUCTIONS } from '../constants/agency';
 import { t } from '../i18n/translations';
 import { fetchPublicVerification } from '../lib/bookingService';
 import { exportVoucherPagesToPdf, triggerPrintVoucher } from '../lib/pdfExport';
-import { buildVerifyUrl, statusColorClasses, statusLabel } from '../lib/utils';
+import {
+  buildVerifyUrl,
+  calculateAgeFromDob,
+  formatDisplayDate,
+  statusColorClasses,
+  statusLabel,
+} from '../lib/utils';
 import { AppLanguage, BookingFormState, PublicVerificationData } from '../types/booking';
 import { VoucherA4Sheets } from './VoucherA4Preview';
 
@@ -115,6 +123,7 @@ export function VerifyPageView({
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [exportingPdf, setExportingPdf] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [passengerSearch, setPassengerSearch] = useState('');
   const sheetsRef = useRef<HTMLDivElement | null>(null);
 
   const isRtl = lang === 'ur';
@@ -170,6 +179,21 @@ export function VerifyPageView({
     () => (data ? toBookingFormState(data, verificationId) : null),
     [data, verificationId]
   );
+
+  const filteredPilgrims = useMemo(() => {
+    if (!voucherBooking) return [];
+    const q = passengerSearch.trim().toLowerCase();
+    if (!q) return voucherBooking.pilgrims;
+    return voucherBooking.pilgrims.filter(
+      (p) =>
+        p.pilgrimName.toLowerCase().includes(q) ||
+        (p.fatherName || '').toLowerCase().includes(q) ||
+        (p.passportNumber || '').toLowerCase().includes(q) ||
+        (p.visaNumber || '').toLowerCase().includes(q) ||
+        (p.nationality || '').toLowerCase().includes(q) ||
+        (p.groupCode || '').toLowerCase().includes(q)
+    );
+  }, [voucherBooking, passengerSearch]);
 
   async function handleDownloadPdf() {
     if (!voucherBooking || !sheetsRef.current) return;
@@ -266,6 +290,20 @@ export function VerifyPageView({
               <>
                 <button
                   type="button"
+                  onClick={() =>
+                    document
+                      .getElementById('all-passengers-data')
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-900 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg whitespace-nowrap"
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>
+                    {isRtl ? 'تمام مسافر' : 'All Passengers'} ({voucherBooking.pilgrims.length})
+                  </span>
+                </button>
+                <button
+                  type="button"
                   onClick={triggerPrintVoucher}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap"
                 >
@@ -343,7 +381,7 @@ export function VerifyPageView({
             )}
 
             {/* Direct Original A4 Voucher PDF View (no login required) */}
-            <div className="print-only-root overflow-x-auto pb-8">
+            <div className="print-only-root overflow-x-auto pb-4">
               <div ref={sheetsRef}>
                 <VoucherA4Sheets
                   booking={voucherBooking}
@@ -352,6 +390,165 @@ export function VerifyPageView({
                 />
               </div>
             </div>
+
+            {/* Complete Searchable Passenger Data Table (no login required, hidden when printing PDF) */}
+            <section
+              id="all-passengers-data"
+              className="no-print max-w-7xl mx-auto bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm"
+            >
+              <div className="px-5 py-3.5 bg-emerald-800 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Users className="w-4 h-4 shrink-0 text-teal-200" />
+                  <h2 className="text-sm font-bold truncate">
+                    {t(lang, 'verifySecPassengers')} ({voucherBooking.pilgrims.length})
+                  </h2>
+                </div>
+                <div className="relative w-full sm:w-72">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={passengerSearch}
+                    onChange={(e) => setPassengerSearch(e.target.value)}
+                    placeholder={t(lang, 'verifySearchPassenger')}
+                    className="w-full ps-8 pe-3 py-1.5 text-xs text-slate-900 bg-white rounded-md focus:outline-none focus:ring-2 focus:ring-teal-300"
+                  />
+                </div>
+              </div>
+
+              {/* Group Head Quick Contact Strip */}
+              <div className="px-5 py-3 bg-emerald-50/70 border-b border-emerald-100 grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                <div>
+                  <span className="text-slate-500 block">{t(lang, 'groupHeadName')}</span>
+                  <span className="font-bold text-slate-900">{voucherBooking.groupHeadName || '—'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">{t(lang, 'verifyMobileNumber')}</span>
+                  <span dir="ltr" className="font-mono font-semibold text-slate-900 tabular-nums">
+                    {voucherBooking.groupHeadPhone || '—'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">{t(lang, 'verifyWhatsappNumber')}</span>
+                  <span dir="ltr" className="font-mono font-semibold text-emerald-800 tabular-nums">
+                    {voucherBooking.groupHeadWhatsapp || '—'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">{t(lang, 'groupCode')}</span>
+                  <span dir="ltr" className="font-mono text-slate-900">
+                    {voucherBooking.groupCode || '—'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">{t(lang, 'bookingReference')}</span>
+                  <span dir="ltr" className="font-mono text-slate-900">
+                    {voucherBooking.bookingReference || '—'}
+                  </span>
+                </div>
+              </div>
+
+              {filteredPilgrims.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-600">
+                  {voucherBooking.pilgrims.length === 0
+                    ? t(lang, 'verifyPilgrimsEmpty')
+                    : isRtl
+                      ? 'اس تلاش کے مطابق کوئی مسافر نہیں ملا۔'
+                      : 'No passengers match your search.'}
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs border-collapse min-w-[1380px]">
+                    <thead>
+                      <tr className="bg-slate-100 border-b border-slate-200 text-slate-700 font-semibold">
+                        <th className="py-2.5 px-2 text-center w-10">{t(lang, 'pilgrimSr')}</th>
+                        <th className="py-2.5 px-3 text-start">{t(lang, 'pilgrimName')}</th>
+                        <th className="py-2.5 px-3 text-start">{t(lang, 'fatherName')}</th>
+                        <th className="py-2.5 px-2 text-center">{t(lang, 'gender')}</th>
+                        <th className="py-2.5 px-2 text-center">{t(lang, 'dateOfBirth')}</th>
+                        <th className="py-2.5 px-2 text-center">{t(lang, 'age')}</th>
+                        <th className="py-2.5 px-2 text-center">{t(lang, 'ageGroup')}</th>
+                        <th className="py-2.5 px-2 text-center">{t(lang, 'bedStatus')}</th>
+                        <th className="py-2.5 px-3 text-start">{t(lang, 'passportNumber')}</th>
+                        <th className="py-2.5 px-3 text-start">{t(lang, 'passportExpiryDate')}</th>
+                        <th className="py-2.5 px-2 text-center">{t(lang, 'nationality')}</th>
+                        <th className="py-2.5 px-3 text-start">{t(lang, 'visaNumber')}</th>
+                        <th className="py-2.5 px-2 text-center">{t(lang, 'visaStatus')}</th>
+                        <th className="py-2.5 px-3 text-start">{t(lang, 'visaIssueDate')}</th>
+                        <th className="py-2.5 px-3 text-start">{t(lang, 'groupCode')}</th>
+                        <th className="py-2.5 px-3 text-start">{t(lang, 'mofaDate')}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredPilgrims.map((p, idx) => {
+                        const age = calculateAgeFromDob(p.dateOfBirth);
+                        const cat =
+                          p.ageGroup === 'Child'
+                            ? t(lang, 'verifyAgeChild')
+                            : p.ageGroup === 'Infant'
+                              ? t(lang, 'verifyAgeInfant')
+                              : t(lang, 'verifyAgeAdult');
+                        return (
+                          <tr key={p.id || idx} className="hover:bg-slate-50/70">
+                            <td dir="ltr" className="py-2.5 px-2 text-center font-mono text-slate-500 tabular-nums">
+                              {p.order + 1}
+                            </td>
+                            <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
+                              {p.pilgrimName}
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                              {p.fatherName || '—'}
+                            </td>
+                            <td className="py-2.5 px-2 text-center text-slate-700 whitespace-nowrap">
+                              {p.gender || '—'}
+                            </td>
+                            <td dir="ltr" className="py-2.5 px-2 text-center font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                              {formatDisplayDate(p.dateOfBirth)}
+                            </td>
+                            <td dir="ltr" className="py-2.5 px-2 text-center font-mono text-slate-700 tabular-nums">
+                              {age !== null ? age : '—'}
+                            </td>
+                            <td className="py-2.5 px-2 text-center text-slate-700 whitespace-nowrap">
+                              {cat}
+                            </td>
+                            <td
+                              className={`py-2.5 px-2 text-center font-medium whitespace-nowrap ${
+                                p.childWithoutBed ? 'text-amber-700' : 'text-emerald-700'
+                              }`}
+                            >
+                              {p.childWithoutBed ? t(lang, 'withoutBed') : t(lang, 'withBed')}
+                            </td>
+                            <td dir="ltr" className="py-2.5 px-3 font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                              {p.passportNumber || '—'}
+                            </td>
+                            <td dir="ltr" className="py-2.5 px-3 font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                              {formatDisplayDate(p.passportExpiryDate || '')}
+                            </td>
+                            <td className="py-2.5 px-2 text-center text-slate-700 whitespace-nowrap">
+                              {p.nationality || '—'}
+                            </td>
+                            <td dir="ltr" className="py-2.5 px-3 font-mono text-slate-900 tabular-nums whitespace-nowrap">
+                              {p.visaNumber || '—'}
+                            </td>
+                            <td className="py-2.5 px-2 text-center text-slate-700 whitespace-nowrap">
+                              {p.visaStatus || '—'}
+                            </td>
+                            <td dir="ltr" className="py-2.5 px-3 font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                              {formatDisplayDate(p.visaIssueDate)}
+                            </td>
+                            <td dir="ltr" className="py-2.5 px-3 font-mono text-slate-600 tabular-nums whitespace-nowrap">
+                              {p.groupCode || voucherBooking.groupCode || '—'}
+                            </td>
+                            <td dir="ltr" className="py-2.5 px-3 font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                              {formatDisplayDate(p.mofaDate)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
           </div>
         )}
       </main>

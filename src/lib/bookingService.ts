@@ -449,7 +449,7 @@ export async function saveBooking(form: BookingFormState, ownerUid: string): Pro
   const isNew = !form.id;
   const bookingId = form.id || generateSafeId('bk');
   const verificationId =
-    form.verificationId && form.verificationId.length >= 16
+    form.verificationId && /^[a-zA-Z0-9_-]{16,128}$/.test(form.verificationId)
       ? form.verificationId
       : generateVerificationId();
   const basePath = `bookings/${bookingId}`;
@@ -509,8 +509,16 @@ export async function saveBooking(form: BookingFormState, ownerUid: string): Pro
       ]);
       if (existingDoc.exists()) {
         const data = existingDoc.data();
-        existingOwnerUid = data.ownerUid || ownerUid;
-        existingCreatedAt = data.createdAt || serverTimestamp();
+        existingOwnerUid =
+          typeof data.ownerUid === 'string' && data.ownerUid.trim().length > 0
+            ? data.ownerUid
+            : ownerUid;
+        existingCreatedAt =
+          data.createdAt &&
+          typeof data.createdAt === 'object' &&
+          'seconds' in (data.createdAt as Record<string, unknown>)
+            ? data.createdAt
+            : serverTimestamp();
       }
       oldAccIds = existingAcc.docs.map((d) => d.id);
       oldTrnIds = existingTrn.docs.map((d) => d.id);
@@ -661,6 +669,18 @@ export async function saveBooking(form: BookingFormState, ownerUid: string): Pro
 
     return updatedForm;
   } catch (error) {
+    console.error('saveBooking failed diagnostic:', {
+      isNew,
+      bookingId,
+      verificationId,
+      voucherNumber,
+      pilgrimsCount: dedupedPilgrims.length,
+      accommodationsCount: form.accommodations.length,
+      transportationCount: form.transportation.length,
+      agencyNameLen: (form.agencyName || '').length,
+      urduInstructionsLen: (form.urduInstructions || '').length,
+      remarksLen: (form.remarks || '').length,
+    });
     handleFirestoreError(error, OperationType.WRITE, basePath);
   }
 }
@@ -841,11 +861,28 @@ export async function syncAllVouchers(
       if (!backfilledThisOne && existingVerifySnap.exists()) {
         const cur = existingVerifySnap.data() as Record<string, unknown>;
         const curPilgrims = Array.isArray(cur.pilgrims) ? cur.pilgrims : null;
+        const expectedPilgrims = detail.pilgrims.slice(0, 500);
+        const firstCurPilgrim =
+          curPilgrims && curPilgrims.length > 0 && typeof curPilgrims[0] === 'object' && curPilgrims[0] !== null
+            ? (curPilgrims[0] as Record<string, unknown>)
+            : null;
+        const pilgrimsHaveAllFields =
+          curPilgrims !== null &&
+          (curPilgrims.length === 0 ||
+            (firstCurPilgrim !== null &&
+              typeof firstCurPilgrim.fatherName === 'string' &&
+              typeof firstCurPilgrim.gender === 'string' &&
+              typeof firstCurPilgrim.passportExpiryDate === 'string' &&
+              typeof firstCurPilgrim.nationality === 'string' &&
+              typeof firstCurPilgrim.visaStatus === 'string' &&
+              typeof firstCurPilgrim.visaIssueDate === 'string' &&
+              typeof firstCurPilgrim.mofaDate === 'string'));
         const expectedAgencyName =
           clampString(detail.agencyName, FIELD_LIMITS.agencyName) || AGENCY_INFO.name;
         const alreadySynced =
+          pilgrimsHaveAllFields &&
           curPilgrims !== null &&
-          curPilgrims.length === detail.pilgrims.slice(0, 500).length &&
+          curPilgrims.length === expectedPilgrims.length &&
           cur.bookingId === rec.id &&
           cur.agencyName === expectedAgencyName &&
           cur.voucherNumber === detail.voucherNumber &&

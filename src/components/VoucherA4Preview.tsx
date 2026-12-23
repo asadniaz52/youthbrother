@@ -12,6 +12,7 @@ import { t } from '../i18n/translations';
 import { exportVoucherPagesToPdf, triggerPrintVoucher } from '../lib/pdfExport';
 import {
   buildVerifyUrl,
+  calculateAgeFromDob,
   formatDisplayDate,
   formatHotelRouteSummary,
   getHotelStayLabel,
@@ -60,9 +61,9 @@ function buildPages(pilgrims: PilgrimEntry[], hotelCount: number): VoucherPageDe
     ];
   }
 
-  const firstPageCap = Math.max(6, 12 - extraHotelRows);
-  const contPageCap = 28;
-  const lastPageWithClosingCap = 14;
+  const firstPageCap = Math.max(5, 10 - extraHotelRows);
+  const contPageCap = 22;
+  const lastPageWithClosingCap = 11;
 
   const pages: VoucherPageDescriptor[] = [];
   pages.push({
@@ -381,56 +382,117 @@ export function VoucherA4Sheets({
     <table>
       <thead>
         <tr>
-          <th style={{ width: '26px', textAlign: 'center' }}>{t(voucherLang, 'pilgrimSr')}</th>
-          <th style={{ textAlign: isRtl ? 'right' : 'left' }}>{t(voucherLang, 'pilgrimName')}</th>
-          <th style={{ width: '74px', textAlign: 'center' }}>{t(voucherLang, 'passportNumber')}</th>
-          <th style={{ width: '66px', textAlign: 'center' }}>{t(voucherLang, 'dateOfBirth')}</th>
-          <th style={{ width: '44px', textAlign: 'center' }}>{t(voucherLang, 'ageGroup')}</th>
-          <th style={{ width: '34px', textAlign: 'center' }}>CNB</th>
-          <th style={{ width: '76px', textAlign: 'center' }}>{t(voucherLang, 'visaNumber')}</th>
-          <th style={{ width: '66px', textAlign: 'center' }}>{t(voucherLang, 'visaIssueDate')}</th>
-          <th style={{ width: '68px', textAlign: 'center' }}>{t(voucherLang, 'groupCode')}</th>
-          <th style={{ width: '64px', textAlign: 'center' }}>{t(voucherLang, 'mofaDate')}</th>
+          <th style={{ width: '20px', textAlign: 'center', fontSize: '7px' }}>{t(voucherLang, 'pilgrimSr')}</th>
+          <th style={{ textAlign: isRtl ? 'right' : 'left', fontSize: '7px' }}>
+            {t(voucherLang, 'pilgrimName')} / {t(voucherLang, 'fatherName')}
+          </th>
+          <th style={{ width: '50px', textAlign: 'center', fontSize: '7px' }}>
+            {t(voucherLang, 'gender')} / {t(voucherLang, 'age')}
+          </th>
+          <th style={{ width: '52px', textAlign: 'center', fontSize: '7px' }}>{t(voucherLang, 'nationality')}</th>
+          <th style={{ width: '74px', textAlign: 'center', fontSize: '7px' }}>
+            {t(voucherLang, 'passportNumber')} / Exp
+          </th>
+          <th style={{ width: '56px', textAlign: 'center', fontSize: '7px' }}>{t(voucherLang, 'dateOfBirth')}</th>
+          <th style={{ width: '48px', textAlign: 'center', fontSize: '7px' }}>
+            {t(voucherLang, 'ageGroup')} / Bed
+          </th>
+          <th style={{ width: '74px', textAlign: 'center', fontSize: '7px' }}>
+            {t(voucherLang, 'visaNumber')} / Status
+          </th>
+          <th style={{ width: '56px', textAlign: 'center', fontSize: '7px' }}>{t(voucherLang, 'visaIssueDate')}</th>
+          <th style={{ width: '60px', textAlign: 'center', fontSize: '7px' }}>{t(voucherLang, 'groupCode')}</th>
+          <th style={{ width: '56px', textAlign: 'center', fontSize: '7px' }}>{t(voucherLang, 'mofaDate')}</th>
         </tr>
       </thead>
       <tbody>
         {rows.length === 0 ? (
           <tr>
-            <td colSpan={10} style={{ textAlign: 'center', color: '#64748b', padding: '10px' }}>
+            <td colSpan={11} style={{ textAlign: 'center', color: '#64748b', padding: '10px' }}>
               —
             </td>
           </tr>
         ) : (
-          rows.map(({ pilgrim, sr }, i) => (
-            <tr key={pilgrim.id} style={{ backgroundColor: i % 2 === 1 ? '#f8fafc' : '#ffffff' }}>
-              <td style={{ textAlign: 'center', fontFamily: FONT_MONO, fontSize: '8.2px' }}>{sr}</td>
-              <td style={{ fontWeight: 600, fontSize: '8.5px', textAlign: isRtl ? 'right' : 'left' }}>
-                {pilgrim.pilgrimName}
-              </td>
-              <td dir="ltr" style={{ textAlign: 'center', fontFamily: FONT_MONO, fontSize: '8.1px' }}>
-                {pilgrim.passportNumber || '—'}
-              </td>
-              <td dir="ltr" style={{ textAlign: 'center', fontFamily: FONT_MONO, fontSize: '8px' }}>
-                {pilgrim.dateOfBirth || '—'}
-              </td>
-              <td style={{ textAlign: 'center', fontSize: '8.1px' }}>{pilgrim.ageGroup}</td>
-              <td style={{ textAlign: 'center', fontSize: '8.1px' }}>
-                {pilgrim.childWithoutBed ? (isRtl ? 'ہاں' : 'Yes') : '—'}
-              </td>
-              <td dir="ltr" style={{ textAlign: 'center', fontFamily: FONT_MONO, fontSize: '8px' }}>
-                {pilgrim.visaNumber || '—'}
-              </td>
-              <td dir="ltr" style={{ textAlign: 'center', fontFamily: FONT_MONO, fontSize: '8px' }}>
-                {pilgrim.visaIssueDate || '—'}
-              </td>
-              <td dir="ltr" style={{ textAlign: 'center', fontFamily: FONT_MONO, fontSize: '7.9px' }}>
-                {pilgrim.groupCode || booking.groupCode || '—'}
-              </td>
-              <td dir="ltr" style={{ textAlign: 'center', fontFamily: FONT_MONO, fontSize: '8px' }}>
-                {pilgrim.mofaDate || '—'}
-              </td>
-            </tr>
-          ))
+          rows.map(({ pilgrim, sr }, i) => {
+            const age = calculateAgeFromDob(pilgrim.dateOfBirth);
+            const hasGenderOrAge = Boolean(pilgrim.gender) || age !== null;
+            return (
+              <tr key={pilgrim.id} style={{ backgroundColor: i % 2 === 1 ? '#f8fafc' : '#ffffff' }}>
+                <td style={{ textAlign: 'center', fontFamily: FONT_MONO, fontSize: '7.4px' }}>{sr}</td>
+                <td style={{ textAlign: isRtl ? 'right' : 'left', lineHeight: 1.25 }}>
+                  <div style={{ fontWeight: 700, fontSize: '7.8px', color: '#0f172a' }}>
+                    {pilgrim.pilgrimName}
+                  </div>
+                  {pilgrim.fatherName ? (
+                    <div style={{ fontSize: '6.8px', color: '#475569', marginTop: '1px' }}>
+                      {isRtl ? 'والد:' : 'S/O:'} {pilgrim.fatherName}
+                    </div>
+                  ) : null}
+                </td>
+                <td style={{ textAlign: 'center', fontSize: '7px', lineHeight: 1.25 }}>
+                  {hasGenderOrAge ? (
+                    <>
+                      <div>{pilgrim.gender || '—'}</div>
+                      {age !== null ? (
+                        <div dir="ltr" style={{ fontFamily: FONT_MONO, fontSize: '6.7px', color: '#475569' }}>
+                          {age} {isRtl ? 'سال' : 'yrs'}
+                        </div>
+                      ) : null}
+                    </>
+                  ) : (
+                    '—'
+                  )}
+                </td>
+                <td style={{ textAlign: 'center', fontSize: '7px' }}>{pilgrim.nationality || '—'}</td>
+                <td dir="ltr" style={{ textAlign: 'center', fontFamily: FONT_MONO, lineHeight: 1.25 }}>
+                  <div style={{ fontSize: '7.4px', fontWeight: 600 }}>{pilgrim.passportNumber || '—'}</div>
+                  {pilgrim.passportExpiryDate ? (
+                    <div style={{ fontSize: '6.5px', color: '#475569', marginTop: '1px' }}>
+                      Exp: {pilgrim.passportExpiryDate}
+                    </div>
+                  ) : null}
+                </td>
+                <td dir="ltr" style={{ textAlign: 'center', fontFamily: FONT_MONO, fontSize: '7px' }}>
+                  {pilgrim.dateOfBirth || '—'}
+                </td>
+                <td style={{ textAlign: 'center', fontSize: '7px', lineHeight: 1.25 }}>
+                  <div>{pilgrim.ageGroup}</div>
+                  <div
+                    style={{
+                      fontSize: '6.4px',
+                      color: pilgrim.childWithoutBed ? '#b45309' : '#047857',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {pilgrim.childWithoutBed
+                      ? isRtl
+                        ? 'بغیر بستر'
+                        : 'No Bed'
+                      : isRtl
+                        ? 'بستر سمیت'
+                        : 'With Bed'}
+                  </div>
+                </td>
+                <td dir="ltr" style={{ textAlign: 'center', fontFamily: FONT_MONO, lineHeight: 1.25 }}>
+                  <div style={{ fontSize: '7.2px', fontWeight: 600 }}>{pilgrim.visaNumber || '—'}</div>
+                  {pilgrim.visaStatus ? (
+                    <div style={{ fontSize: '6.5px', color: '#047857', marginTop: '1px' }}>
+                      {pilgrim.visaStatus}
+                    </div>
+                  ) : null}
+                </td>
+                <td dir="ltr" style={{ textAlign: 'center', fontFamily: FONT_MONO, fontSize: '7px' }}>
+                  {pilgrim.visaIssueDate || '—'}
+                </td>
+                <td dir="ltr" style={{ textAlign: 'center', fontFamily: FONT_MONO, fontSize: '6.9px' }}>
+                  {pilgrim.groupCode || booking.groupCode || '—'}
+                </td>
+                <td dir="ltr" style={{ textAlign: 'center', fontFamily: FONT_MONO, fontSize: '7px' }}>
+                  {pilgrim.mofaDate || '—'}
+                </td>
+              </tr>
+            );
+          })
         )}
       </tbody>
     </table>
@@ -475,8 +537,13 @@ export function VoucherA4Sheets({
                           <td style={{ backgroundColor: '#f0fdf4', fontWeight: 700, color: '#064e3b', width: '19%' }}>
                             {t(voucherLang, 'groupHeadPhone')}
                           </td>
-                          <td dir="ltr" style={{ width: '31%', fontFamily: FONT_MONO, fontWeight: 600 }}>
-                            {booking.groupHeadPhone || '—'}
+                          <td dir="ltr" style={{ width: '31%', fontFamily: FONT_MONO, fontWeight: 600, lineHeight: 1.3 }}>
+                            <div>{booking.groupHeadPhone || '—'}</div>
+                            {booking.groupHeadWhatsapp && booking.groupHeadWhatsapp !== booking.groupHeadPhone ? (
+                              <div style={{ fontSize: '7.4px', color: '#047857' }}>
+                                WA: {booking.groupHeadWhatsapp}
+                              </div>
+                            ) : null}
                           </td>
                         </tr>
                         <tr>
@@ -531,7 +598,10 @@ export function VoucherA4Sheets({
 
                   {/* 2. Departure Flight */}
                   <div style={{ marginBottom: '5px' }}>
-                    {renderSectionBar(t(voucherLang, 'pdfDepartureFlight'))}
+                    {renderSectionBar(
+                      t(voucherLang, 'pdfDepartureFlight'),
+                      booking.departureFlight.airlineName || undefined
+                    )}
                     <table>
                       <thead>
                         <tr>
@@ -576,7 +646,10 @@ export function VoucherA4Sheets({
 
                   {/* 3. Return Flight */}
                   <div style={{ marginBottom: '5px' }}>
-                    {renderSectionBar(t(voucherLang, 'pdfReturnFlight'))}
+                    {renderSectionBar(
+                      t(voucherLang, 'pdfReturnFlight'),
+                      booking.returnFlight.airlineName || undefined
+                    )}
                     <table>
                       <thead>
                         <tr>

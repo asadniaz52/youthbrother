@@ -32,8 +32,10 @@ service cloud.firestore {
     function isAdmin() {
       return isSignedIn() &&
         request.auth.token.email_verified == true && (
-          request.auth.token.email == 'nadeembnp@gmail.com' ||
-          request.auth.token.email == 'engrasadn@gmail.com' ||
+          ('email' in request.auth.token && request.auth.token.email is string && (
+            request.auth.token.email.lower() == 'nadeembnp@gmail.com' ||
+            request.auth.token.email.lower() == 'engrasadn@gmail.com'
+          )) ||
           exists(/databases/$(database)/documents/admins/$(request.auth.uid))
         );
     }
@@ -315,7 +317,8 @@ service cloud.firestore {
         isAdmin() &&
         isValidId(counterId) &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['year', 'lastSequence', 'seededSample', 'updatedAt']);
+        incoming().diff(existing()).addedKeys().hasOnly(['year', 'lastSequence', 'seededSample', 'updatedAt']) &&
+        incoming().diff(existing()).changedKeys().hasOnly(['year', 'lastSequence', 'seededSample', 'updatedAt']);
       allow delete: if false;
     }
 
@@ -334,17 +337,32 @@ service cloud.firestore {
         (
           (
             isValidBooking(incoming()) &&
-            incoming().ownerUid == existing().ownerUid &&
-            incoming().createdAt == existing().createdAt &&
+            ((!('ownerUid' in existing()) || !(existing().ownerUid is string) || existing().ownerUid.size() == 0)
+              ? incoming().ownerUid == request.auth.uid
+              : incoming().ownerUid == existing().ownerUid) &&
+            ((!('createdAt' in existing()) || !(existing().createdAt is timestamp))
+              ? incoming().createdAt == request.time
+              : incoming().createdAt == existing().createdAt) &&
             incoming().updatedAt == request.time &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
+            incoming().diff(existing()).addedKeys().hasOnly([
               'agencyName',
               'voucherNumber', 'creationDate', 'groupCode', 'bookingReference',
               'verificationId', 'adults', 'children', 'infants', 'totalPilgrims',
               'arrivalDate', 'departureDate', 'totalNights', 'ziyarat',
               'groupHeadName', 'groupHeadPhone', 'groupHeadWhatsapp', 'remarks', 'urduInstructions',
               'status', 'language',
-              'pilgrimCount', 'accommodationCount', 'transportCount', 'updatedAt'
+              'pilgrimCount', 'accommodationCount', 'transportCount',
+              'ownerUid', 'createdAt', 'updatedAt'
+            ]) &&
+            incoming().diff(existing()).changedKeys().hasOnly([
+              'agencyName',
+              'voucherNumber', 'creationDate', 'groupCode', 'bookingReference',
+              'verificationId', 'adults', 'children', 'infants', 'totalPilgrims',
+              'arrivalDate', 'departureDate', 'totalNights', 'ziyarat',
+              'groupHeadName', 'groupHeadPhone', 'groupHeadWhatsapp', 'remarks', 'urduInstructions',
+              'status', 'language',
+              'pilgrimCount', 'accommodationCount', 'transportCount',
+              'ownerUid', 'createdAt', 'updatedAt'
             ])
           ) ||
           (
@@ -369,7 +387,11 @@ service cloud.firestore {
           isAdmin() &&
           isValidId(bookingId) &&
           isValidId(flightId) &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
+          incoming().diff(existing()).addedKeys().hasOnly([
+            'direction', 'airlineName', 'airport', 'sector', 'flightNumber',
+            'departureDate', 'departureTime', 'arrivalDate', 'arrivalTime', 'pnr'
+          ]) &&
+          incoming().diff(existing()).changedKeys().hasOnly([
             'direction', 'airlineName', 'airport', 'sector', 'flightNumber',
             'departureDate', 'departureTime', 'arrivalDate', 'arrivalTime', 'pnr'
           ]);
@@ -389,7 +411,11 @@ service cloud.firestore {
           isAdmin() &&
           isValidId(bookingId) &&
           isValidId(accId) &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
+          incoming().diff(existing()).addedKeys().hasOnly([
+            'order', 'packageName', 'city', 'hotelName',
+            'checkInDate', 'checkOutDate', 'nights', 'roomType'
+          ]) &&
+          incoming().diff(existing()).changedKeys().hasOnly([
             'order', 'packageName', 'city', 'hotelName',
             'checkInDate', 'checkOutDate', 'nights', 'roomType'
           ]);
@@ -409,7 +435,10 @@ service cloud.firestore {
           isAdmin() &&
           isValidId(bookingId) &&
           isValidId(transId) &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
+          incoming().diff(existing()).addedKeys().hasOnly([
+            'order', 'transporter', 'route', 'transportType'
+          ]) &&
+          incoming().diff(existing()).changedKeys().hasOnly([
             'order', 'transporter', 'route', 'transportType'
           ]);
         allow delete: if isAdmin() && isValidId(bookingId) && isValidId(transId);
@@ -428,7 +457,14 @@ service cloud.firestore {
           isAdmin() &&
           isValidId(bookingId) &&
           isValidId(pilgrimId) &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
+          incoming().diff(existing()).addedKeys().hasOnly([
+            'order', 'pilgrimName', 'fatherName', 'gender',
+            'passportNumber', 'passportExpiryDate', 'nationality',
+            'dateOfBirth', 'ageGroup', 'childWithoutBed',
+            'visaNumber', 'visaStatus', 'visaIssueDate',
+            'groupCode', 'mofaDate'
+          ]) &&
+          incoming().diff(existing()).changedKeys().hasOnly([
             'order', 'pilgrimName', 'fatherName', 'gender',
             'passportNumber', 'passportExpiryDate', 'nationality',
             'dateOfBirth', 'ageGroup', 'childWithoutBed',
@@ -453,7 +489,17 @@ service cloud.firestore {
         isValidId(verificationId) &&
         verificationId.size() >= 16 &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
+        incoming().diff(existing()).addedKeys().hasOnly([
+          'bookingId', 'voucherNumber', 'agencyName', 'creationDate', 'groupHeadName',
+          'groupHeadPhone', 'groupHeadWhatsapp',
+          'groupCode', 'bookingReference',
+          'adults', 'children', 'infants', 'totalPilgrims',
+          'arrivalDate', 'departureDate', 'totalNights', 'ziyarat',
+          'remarks', 'urduInstructions', 'language',
+          'status', 'departureFlight', 'returnFlight',
+          'accommodations', 'transportation', 'pilgrims', 'updatedAt'
+        ]) &&
+        incoming().diff(existing()).changedKeys().hasOnly([
           'bookingId', 'voucherNumber', 'agencyName', 'creationDate', 'groupHeadName',
           'groupHeadPhone', 'groupHeadWhatsapp',
           'groupCode', 'bookingReference',
