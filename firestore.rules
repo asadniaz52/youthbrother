@@ -197,23 +197,6 @@ service cloud.firestore {
         isStrLen(data.mofaDate, 0, 20);
     }
 
-    function isValidFlightSummary(flight) {
-      return flight is map &&
-        flight.keys().hasOnly([
-          'airlineName', 'airport', 'sector', 'flightNumber', 'departureDate',
-          'departureTime', 'arrivalDate', 'arrivalTime', 'pnr'
-        ]) &&
-        (!('airlineName' in flight) || isStrLen(flight.airlineName, 0, 100)) &&
-        (!('airport' in flight) || isStrLen(flight.airport, 0, 120)) &&
-        (!('sector' in flight) || isStrLen(flight.sector, 0, 80)) &&
-        (!('flightNumber' in flight) || isStrLen(flight.flightNumber, 0, 40)) &&
-        (!('departureDate' in flight) || isStrLen(flight.departureDate, 0, 20)) &&
-        (!('departureTime' in flight) || isStrLen(flight.departureTime, 0, 20)) &&
-        (!('arrivalDate' in flight) || isStrLen(flight.arrivalDate, 0, 20)) &&
-        (!('arrivalTime' in flight) || isStrLen(flight.arrivalTime, 0, 20)) &&
-        (!('pnr' in flight) || isStrLen(flight.pnr, 0, 40));
-    }
-
     function isValidVerification(data) {
       return data.keys().hasAll([
           'voucherNumber', 'agencyName', 'creationDate', 'groupHeadName',
@@ -233,29 +216,38 @@ service cloud.firestore {
           'accommodations', 'transportation', 'pilgrims', 'updatedAt'
         ]) &&
         (!('bookingId' in data) || isValidId(data.bookingId)) &&
-        isStrLen(data.voucherNumber, 10, 32) &&
-        data.voucherNumber.matches('^YB-[0-9]{4}-[0-9]{4,6}$') &&
-        isStrLen(data.agencyName, 0, 120) &&
-        isStrLen(data.creationDate, 0, 20) &&
-        isStrLen(data.groupHeadName, 0, 160) &&
-        (!('groupHeadPhone' in data) || isStrLen(data.groupHeadPhone, 0, 60)) &&
-        (!('groupHeadWhatsapp' in data) || isStrLen(data.groupHeadWhatsapp, 0, 60)) &&
-        (!('groupCode' in data) || isStrLen(data.groupCode, 0, 64)) &&
-        (!('bookingReference' in data) || isStrLen(data.bookingReference, 0, 80)) &&
+        data.voucherNumber is string &&
+        data.voucherNumber.size() >= 10 &&
+        data.voucherNumber.size() <= 32 &&
+        data.agencyName is string &&
+        data.agencyName.size() <= 120 &&
+        data.creationDate is string &&
+        data.creationDate.size() <= 20 &&
+        data.groupHeadName is string &&
+        data.groupHeadName.size() <= 160 &&
+        (!('groupHeadPhone' in data) || (data.groupHeadPhone is string && data.groupHeadPhone.size() <= 60)) &&
+        (!('groupHeadWhatsapp' in data) || (data.groupHeadWhatsapp is string && data.groupHeadWhatsapp.size() <= 60)) &&
+        (!('groupCode' in data) || (data.groupCode is string && data.groupCode.size() <= 64)) &&
+        (!('bookingReference' in data) || (data.bookingReference is string && data.bookingReference.size() <= 80)) &&
         isNumRange(data.adults, 0, 500) &&
         isNumRange(data.children, 0, 500) &&
         isNumRange(data.infants, 0, 500) &&
         isNumRange(data.totalPilgrims, 0, 1500) &&
-        isStrLen(data.arrivalDate, 0, 20) &&
-        isStrLen(data.departureDate, 0, 20) &&
+        data.arrivalDate is string &&
+        data.arrivalDate.size() <= 20 &&
+        data.departureDate is string &&
+        data.departureDate.size() <= 20 &&
         isNumRange(data.totalNights, 0, 365) &&
-        isStrLen(data.ziyarat, 0, 120) &&
-        (!('remarks' in data) || isStrLen(data.remarks, 0, 3000)) &&
-        (!('urduInstructions' in data) || isStrLen(data.urduInstructions, 0, 4000)) &&
+        data.ziyarat is string &&
+        data.ziyarat.size() <= 120 &&
+        (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 3000)) &&
+        (!('urduInstructions' in data) || (data.urduInstructions is string && data.urduInstructions.size() <= 4000)) &&
         (!('language' in data) || (data.language == 'en' || data.language == 'ur')) &&
         (data.status == 'Confirmed' || data.status == 'Pending' || data.status == 'Cancelled') &&
-        isValidFlightSummary(data.departureFlight) &&
-        isValidFlightSummary(data.returnFlight) &&
+        data.departureFlight is map &&
+        data.departureFlight.size() <= 9 &&
+        data.returnFlight is map &&
+        data.returnFlight.size() <= 9 &&
         data.accommodations is list &&
         data.accommodations.size() <= 25 &&
         data.transportation is list &&
